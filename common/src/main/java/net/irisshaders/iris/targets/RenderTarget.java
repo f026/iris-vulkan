@@ -2,6 +2,9 @@ package net.irisshaders.iris.targets;
 
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.AddressMode;
+import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.backend.opengl.GlDevice;
 import com.mojang.renderpearl.backend.opengl.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -187,6 +190,40 @@ public class RenderTarget {
 	public GpuTextureView getAltGpuTextureView() {
 		requireValid();
 		return altGpuTextureView;
+	}
+
+	/**
+	 * Returns the backend-independent view for the selected side of this
+	 * ping-pong render target. This is available only when the target was
+	 * allocated through the non-OpenGL GPU resource path.
+	 */
+	public GpuTextureView getGpuTextureView(boolean alt) {
+		requireValid();
+		if (openGlBackend) {
+			throw new IllegalStateException("This render target is backed by OpenGL textures");
+		}
+		return alt ? altGpuTextureView : mainGpuTextureView;
+	}
+
+	/**
+	 * Gets a cached backend-independent sampler matching this target's current
+	 * filtering and mipmap state.
+	 */
+	public GpuSampler getGpuSampler(boolean alt) {
+		requireValid();
+		if (openGlBackend) {
+			throw new IllegalStateException("This render target is backed by OpenGL textures");
+		}
+
+		boolean mipmapped = alt ? mipmapsOnAlt : mipmapsOnMain;
+		FilterMode filter = allowsLinear ? FilterMode.LINEAR : FilterMode.NEAREST;
+		return RenderSystem.getSamplerCache().getSampler(
+			AddressMode.CLAMP_TO_EDGE,
+			AddressMode.CLAMP_TO_EDGE,
+			filter,
+			filter,
+			mipmapped
+		);
 	}
 
 	public int getAltTexture() {
