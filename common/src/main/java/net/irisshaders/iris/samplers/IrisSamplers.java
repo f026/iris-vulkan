@@ -6,6 +6,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.textures.AddressMode;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.util.TextureViewAndSampler;
 import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
 import net.irisshaders.iris.gl.image.GlImage;
 import net.irisshaders.iris.gl.sampler.GlSampler;
@@ -109,6 +110,26 @@ public class IrisSamplers {
 		// Add the DH texture here, to make sure it's always visible.
 		samplers.addDynamicSampler(TextureType.TEXTURE_2D, () -> pipeline.getDHCompat().getDepthTex(), null, "dhDepthTex", "dhDepthTex0");
 		samplers.addDynamicSampler(TextureType.TEXTURE_2D, () -> pipeline.getDHCompat().getDepthTexNoTranslucent(), null, "dhDepthTex1");
+	}
+
+	/**
+	 * Resolves a ping-pong render target to the backend-independent texture
+	 * view and sampler pair used by RenderPearl render passes.
+	 *
+	 * <p>This is the GPU-resource counterpart to the OpenGL integer texture
+	 * suppliers registered by {@link #addRenderTargetSamplers}.</p>
+	 */
+	public static TextureViewAndSampler getGpuRenderTargetBinding(
+		RenderTargets renderTargets,
+		int index,
+		ImmutableSet<Integer> flipped
+	) {
+		RenderTarget target = renderTargets.getOrCreate(index);
+		boolean useAlt = flipped.contains(index);
+		return new TextureViewAndSampler(
+			target.getGpuTextureView(useAlt),
+			target.getGpuSampler(useAlt)
+		);
 	}
 
 	public static void addNoiseSampler(SamplerHolder samplers, TextureAccess sampler) {
