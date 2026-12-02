@@ -7,6 +7,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.textures.AddressMode;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import net.irisshaders.iris.gl.IrisRenderSystem;
 import net.irisshaders.iris.gl.framebuffer.GlFramebuffer;
 import net.irisshaders.iris.gl.texture.DepthBufferFormat;
@@ -249,6 +250,38 @@ public class RenderTargets {
 
 	public void onFullClear() {
 		fullClearRequired = false;
+	}
+
+	/**
+	 * Creates a short-lived RenderPearl framebuffer description for a render pass.
+	 *
+	 * The returned object borrows color views from the render targets and owns
+	 * the depth view it creates. Callers must close it after the render pass ends.
+	 * This method is intended for the non-OpenGL backend path.
+	 */
+	public GpuFramebuffer createGpuFramebuffer(ImmutableSet<Integer> stageWritesToMain, int[] drawBuffers, boolean withDepth) {
+		List<GpuTextureView> colorAttachments = new ArrayList<>(drawBuffers.length);
+
+		for (int targetIndex : drawBuffers) {
+			if (targetIndex < 0 || targetIndex >= getRenderTargetCount()) {
+				throw new IllegalStateException("Render target with index " + targetIndex + " is not supported, only "
+					+ getRenderTargetCount() + " render targets are supported.");
+			}
+
+			RenderTarget target = getOrCreate(targetIndex);
+			boolean useAlt = !stageWritesToMain.contains(targetIndex);
+			colorAttachments.add(target.getGpuTextureView(useAlt));
+		}
+
+		GpuTextureView depthView = withDepth ? RenderSystem.getDevice().createTextureView(currentDepthTexture) : null;
+		try {
+			return new GpuFramebuffer(colorAttachments, depthView);
+		} catch (RuntimeException exception) {
+			if (depthView != null) {
+				depthView.close();
+			}
+			throw exception;
+		}
 	}
 
 	public GlFramebuffer createFramebufferWritingToMain(int[] drawBuffers) {
