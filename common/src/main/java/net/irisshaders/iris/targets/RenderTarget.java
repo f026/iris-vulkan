@@ -1,6 +1,11 @@
 package net.irisshaders.iris.targets;
 
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.mojang.renderpearl.backend.opengl.GlDevice;
 import com.mojang.renderpearl.backend.opengl.GlStateManager;
+import com.mojang.blaze3d.systems.RenderSystem;
+import net.irisshaders.iris.mixin.GpuDeviceAccessor;
 import net.irisshaders.iris.gl.GLDebug;
 import net.irisshaders.iris.gl.IrisRenderSystem;
 import net.irisshaders.iris.gl.sampler.GlSampler;
@@ -19,8 +24,13 @@ public class RenderTarget {
 	private final InternalTextureFormat internalFormat;
 	private final PixelFormat format;
 	private final PixelType type;
+	private final boolean openGlBackend;
 	private final int mainTexture;
 	private final int altTexture;
+	private GpuTexture mainGpuTexture;
+	private GpuTexture altGpuTexture;
+	private GpuTextureView mainGpuTextureView;
+	private GpuTextureView altGpuTextureView;
 	private int width;
 	private int height;
 	private boolean isValid;
@@ -41,17 +51,32 @@ public class RenderTarget {
 		this.height = builder.height;
 
 
-		this.mainTexture = GlStateManager._genTexture();
-		this.altTexture = GlStateManager._genTexture();
-
+		this.openGlBackend = ((GpuDeviceAccessor) RenderSystem.getDevice()).getBackend() instanceof GlDevice;
 		boolean isPixelFormatInteger = builder.internalFormat.getPixelFormat().isInteger();
 		this.allowsLinear = !isPixelFormatInteger;
-		setupTexture(mainTexture, builder.width, builder.height, !isPixelFormatInteger, false);
-		setupTexture(altTexture, builder.width, builder.height, !isPixelFormatInteger, true);
 
-		// Clean up after ourselves
-		// This is strictly defensive to ensure that other buggy code doesn't tamper with our textures
-		GlStateManager._bindTexture(0);
+		if (openGlBackend) {
+			this.mainTexture = GlStateManager._genTexture();
+			this.altTexture = GlStateManager._genTexture();
+			this.mainGpuTexture = null;
+			this.altGpuTexture = null;
+			this.mainGpuTextureView = null;
+			this.altGpuTextureView = null;
+
+			setupTexture(mainTexture, builder.width, builder.height, !isPixelFormatInteger, false);
+			setupTexture(altTexture, builder.width, builder.height, !isPixelFormatInteger, true);
+
+			// Clean up after ourselves
+			// This is strictly defensive to ensure that other buggy code does not tamper with our textures.
+			GlStateManager._bindTexture(0);
+		} else {
+			this.mainTexture = 0;
+			this.altTexture = 0;
+			this.mainGpuTexture = createGpuTexture("main");
+			this.altGpuTexture = createGpuTexture("alt");
+			this.mainGpuTextureView = RenderSystem.getDevice().createTextureView(mainGpuTexture);
+			this.altGpuTextureView = RenderSystem.getDevice().createTextureView(altGpuTexture);
+		}
 	}
 
 	public static Builder builder() {
@@ -75,6 +100,44 @@ public class RenderTarget {
 		}
 	}
 
+	private GpuTexture createGpuTexture(String attachment) {
+		int usage = GpuTexture.USAGE_TEXTURE_BINDING
+			| GpuTexture.USAGE_RENDER_ATTACHMENT
+			| GpuTexture.USAGE_COPY_SRC
+			| GpuTexture.USAGE_COPY_DST;
+		int mipLevels = 32 - Integer.numberOfLeadingZeros(Math.max(width, height));
+		String label = name == null ? null : name + " " + attachment;
+		return RenderSystem.getDevice().createTexture(label, usage,
+			GpuTextureFormats.toGpuFormat(internalFormat), width, height, 1, mipLevels);
+	}
+
+	private void recreateGpuTextures() {
+		closeGpuTextures();
+		mainGpuTexture = createGpuTexture("main");
+		altGpuTexture = createGpuTexture("alt");
+		mainGpuTextureView = RenderSystem.getDevice().createTextureView(mainGpuTexture);
+		altGpuTextureView = RenderSystem.getDevice().createTextureView(altGpuTexture);
+	}
+
+	private void closeGpuTextures() {
+		if (mainGpuTextureView != null) {
+			mainGpuTextureView.close();
+			mainGpuTextureView = null;
+		}
+		if (altGpuTextureView != null) {
+			altGpuTextureView.close();
+			altGpuTextureView = null;
+		}
+		if (mainGpuTexture != null) {
+			mainGpuTexture.close();
+			mainGpuTexture = null;
+		}
+		if (altGpuTexture != null) {
+			altGpuTexture.close();
+			altGpuTexture = null;
+		}
+	}
+
 	void resize(Vector2i textureScaleOverride) {
 		this.resize(textureScaleOverride.x, textureScaleOverride.y);
 	}
@@ -86,9 +149,12 @@ public class RenderTarget {
 		this.width = width;
 		this.height = height;
 
-		resizeTexture(mainTexture, width, height, false);
-
-		resizeTexture(altTexture, width, height, true);
+		if (openGlBackend) {
+			resizeTexture(mainTexture, width, height, false);
+			resizeTexture(altTexture, width, height, true);
+		} else {
+			recreateGpuTextures();
+		}
 	}
 
 	public InternalTextureFormat getInternalFormat() {
@@ -97,13 +163,37 @@ public class RenderTarget {
 
 	public int getMainTexture() {
 		requireValid();
-
+		if (!openGlBackend) {
+			throw new IllegalStateException("This render target is not backed by OpenGL textures");
+		}
 		return mainTexture;
+	}
+
+	public GpuTexture getMainGpuTexture() {
+		requireValid();
+		return mainGpuTexture;
+	}
+
+	public GpuTexture getAltGpuTexture() {
+		requireValid();
+		return altGpuTexture;
+	}
+
+	public GpuTextureView getMainGpuTextureView() {
+		requireValid();
+		return mainGpuTextureView;
+	}
+
+	public GpuTextureView getAltGpuTextureView() {
+		requireValid();
+		return altGpuTextureView;
 	}
 
 	public int getAltTexture() {
 		requireValid();
-
+		if (!openGlBackend) {
+			throw new IllegalStateException("This render target is not backed by OpenGL textures");
+		}
 		return altTexture;
 	}
 
@@ -119,8 +209,12 @@ public class RenderTarget {
 		requireValid();
 		isValid = false;
 
-		GlStateManager._deleteTexture(mainTexture);
-		GlStateManager._deleteTexture(altTexture);
+		if (openGlBackend) {
+			GlStateManager._deleteTexture(mainTexture);
+			GlStateManager._deleteTexture(altTexture);
+		} else {
+			closeGpuTextures();
+		}
 	}
 
 	private void requireValid() {
