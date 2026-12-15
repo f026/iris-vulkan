@@ -81,7 +81,7 @@ public class IncludeGraph {
 
 			try {
 				Path p = next.resolved(root);
-				if (Iris.getIrisConfig().areDebugOptionsEnabled() && !isZip) {
+				if (!isZip && Iris.getIrisConfig() != null && Iris.getIrisConfig().areDebugOptionsEnabled()) {
 					String absolute = p.toAbsolutePath().toString().replace("\\", "/");
 					absolute = absolute.substring(absolute.lastIndexOf("shaders/") + 8);
 

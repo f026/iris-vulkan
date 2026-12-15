@@ -35,6 +35,8 @@ import net.irisshaders.iris.shaderpack.option.values.OptionValues;
 import net.irisshaders.iris.shaderpack.parsing.BooleanParser;
 import net.irisshaders.iris.shaderpack.preprocessor.JcppProcessor;
 import net.irisshaders.iris.shaderpack.preprocessor.PropertiesPreprocessor;
+import net.irisshaders.iris.shaderpack.loading.ProgramId;
+import net.irisshaders.iris.shaderpack.programs.ProgramSource;
 import net.irisshaders.iris.shaderpack.programs.ProgramSet;
 import net.irisshaders.iris.shaderpack.programs.ProgramSetInterface;
 import net.irisshaders.iris.shaderpack.properties.ShaderProperties;
@@ -105,11 +107,32 @@ public class ShaderPack {
 	 * @throws IOException if there are any IO errors during shader pack loading.
 	 */
 	public ShaderPack(Path root, Map<String, String> changedConfigs, ImmutableList<StringPair> environmentDefines, boolean isZip) throws IOException, IllegalStateException {
+		this(root, changedConfigs, environmentDefines, isZip, false);
+	}
+
+	/** Single root program shared by all dimensions. No GL capabilities or properties. */
+	public static ProgramSource loadVulkanFinal(Path root) throws IOException {
+		FinalPackContract.checkDirectory(root);
+		var defines = ImmutableList.of(new StringPair("IRIS_VULKAN", "1"));
+		var pack = new ShaderPack(root, Map.of(), defines, false, true);
+		var source = pack.base.get(ProgramId.Final).orElseThrow(() ->
+			new IOException("Missing final.vsh or final.fsh in " + root));
+		var directives = source.getDirectives();
+		if (!java.util.Arrays.equals(directives.getDrawBuffers(), new int[]{0})
+				|| !directives.getMipmappedBuffers().isEmpty()) {
+			throw new IOException("final.fsh requires unsupported draw buffers or mipmaps");
+		}
+		FinalPackContract.checkSources(source.getVertexSource().orElseThrow(), source.getFragmentSource().orElseThrow());
+		return source;
+	}
+
+	private ShaderPack(Path root, Map<String, String> changedConfigs, ImmutableList<StringPair> environmentDefines,
+					   boolean isZip, boolean finalOnly) throws IOException {
 		// A null path is not allowed.
 		Objects.requireNonNull(root);
 
 		ArrayList<StringPair> envDefines1 = new ArrayList<>(environmentDefines);
-		envDefines1.addAll(IrisDefines.createIrisReplacements());
+		if (!finalOnly) envDefines1.addAll(IrisDefines.createIrisReplacements());
 		environmentDefines = ImmutableList.copyOf(envDefines1);
 		ImmutableList.Builder<AbsolutePackPath> starts = ImmutableList.builder();
 		ImmutableList<String> potentialFileNames = ShaderPackSourceNames.POTENTIAL_STARTS;
@@ -167,15 +190,19 @@ public class ShaderPack {
 		this.shaderPackOptions = new ShaderPackOptions(graph, changedConfigs);
 		graph = this.shaderPackOptions.getIncludes();
 
-		List<StringPair> finalEnvironmentDefines = new ArrayList<>(List.copyOf(environmentDefines));
-		for (FeatureFlags flag : FeatureFlags.values()) {
-			if (flag.isUsable()) {
-				finalEnvironmentDefines.add(new StringPair("IRIS_FEATURE_" + flag.name(), ""));
+		if (finalOnly) {
+			this.shaderProperties = ShaderProperties.empty();
+		} else {
+			List<StringPair> finalEnvironmentDefines = new ArrayList<>(List.copyOf(environmentDefines));
+			for (FeatureFlags flag : FeatureFlags.values()) {
+				if (flag.isUsable()) {
+					finalEnvironmentDefines.add(new StringPair("IRIS_FEATURE_" + flag.name(), ""));
+				}
 			}
+			this.shaderProperties = loadProperties(root, "shaders.properties")
+				.map(source -> new ShaderProperties(source, shaderPackOptions, finalEnvironmentDefines))
+				.orElseGet(ShaderProperties::empty);
 		}
-		this.shaderProperties = loadProperties(root, "shaders.properties")
-			.map(source -> new ShaderProperties(source, shaderPackOptions, finalEnvironmentDefines))
-			.orElseGet(ShaderProperties::empty);
 
 		for (Int2ObjectMap.Entry<ShaderStorageInfo> shaderStorageInfoEntry : shaderProperties.getBufferObjects().int2ObjectEntrySet()) {
 			ShaderStorageInfo info = shaderStorageInfoEntry.getValue();
@@ -285,6 +312,7 @@ public class ShaderPack {
 		Iterable<StringPair> finalEnvironmentDefines1 = environmentDefines;
 		this.sourceProvider = (path) -> {
 			String pathString = path.getPathString();
+			if (finalOnly && !pathString.equals("/final.vsh") && !pathString.equals("/final.fsh")) return null;
 			// Removes the first "/" in the path if present, and the file
 			// extension in order to represent the path as its program name
 			String programString = pathString.substring(pathString.indexOf("/") == 0 ? 1 : 0, pathString.lastIndexOf("."));

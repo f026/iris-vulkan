@@ -212,3 +212,14 @@ tasks.test {
     exclude("**/RenderTargetRoutingTest.class")
     dependsOn(checkRenderTargetRouting)
 }
+
+val checkFinalPack by tasks.registering(JavaExec::class) {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("net.irisshaders.iris.shaderpack.FinalPackContractTest")
+    args(rootProject.file("examples/IrisDusk/shaders").absolutePath)
+}
+tasks.test {
+    exclude("**/FinalPackContractTest.class")
+    dependsOn(checkFinalPack)
+}

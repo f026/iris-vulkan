@@ -3,6 +3,7 @@ package net.irisshaders.iris.mixin;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
 import net.irisshaders.iris.targets.RenderTargetTestRenderer;
+import net.irisshaders.iris.targets.VulkanFinalRenderer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.extract.LevelExtractor;
@@ -13,14 +14,23 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(GameRenderer.class)
 public class VKOnly_RenderTargetTest {
+	@Inject(method = "renderLevel", at = @At("TAIL"))
+	private void iris$finalPass(CallbackInfo ci) {
+		if (VulkanFinalRenderer.enabled()
+				&& ((GpuDeviceAccessor) RenderSystem.getDevice()).getBackend() instanceof VulkanDevice) {
+			VulkanFinalRenderer.draw(Minecraft.getInstance().gameRenderer.mainRenderTarget().getColorTextureView());
+		}
+	}
+
 	@Inject(method = "render", at = @At("TAIL"))
 	private void iris$testTargets(CallbackInfo ci) {
 		var client = Minecraft.getInstance();
 		if (client.level == null) {
+			VulkanFinalRenderer.release();
 			RenderTargetTestRenderer.release();
 			return;
 		}
-		if (client.gui.screen() == null
+		if (!VulkanFinalRenderer.enabled() && client.gui.screen() == null
 				&& ((GpuDeviceAccessor) RenderSystem.getDevice()).getBackend() instanceof VulkanDevice) {
 			RenderTargetTestRenderer.draw(client.gameRenderer.mainRenderTarget().getColorTextureView());
 		}
@@ -31,6 +41,7 @@ public class VKOnly_RenderTargetTest {
 class VKOnly_RenderTargetReload {
 	@Inject(method = "onResourceManagerReload", at = @At("HEAD"))
 	private void iris$invalidateTargets(CallbackInfo ci) {
+		VulkanFinalRenderer.invalidate();
 		RenderTargetTestRenderer.invalidate();
 	}
 }
@@ -39,6 +50,7 @@ class VKOnly_RenderTargetReload {
 class VKOnly_RenderTargetShutdown {
 	@Inject(method = "close", at = @At("HEAD"))
 	private void iris$releaseTargets(CallbackInfo ci) {
+		VulkanFinalRenderer.release();
 		RenderTargetTestRenderer.release();
 	}
 }

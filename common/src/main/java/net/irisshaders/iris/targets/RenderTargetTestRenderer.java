@@ -4,26 +4,15 @@ import com.google.common.collect.ImmutableSet;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.commands.RenderPass;
-import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
-import com.mojang.renderpearl.api.pipeline.ColorTargetState;
-import com.mojang.renderpearl.api.pipeline.CompareOp;
 import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
-import com.mojang.renderpearl.api.pipeline.DepthStencilState;
-import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
-import com.mojang.renderpearl.api.pipeline.ShaderSource;
-import com.mojang.renderpearl.api.pipeline.ShaderType;
-import com.mojang.renderpearl.api.pipeline.UniformType;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import net.irisshaders.iris.gl.texture.DepthBufferFormat;
 import net.irisshaders.iris.shaderpack.properties.PackDirectives;
 import net.irisshaders.iris.shaderpack.properties.ShaderProperties;
-import net.minecraft.resources.Identifier;
 import org.joml.Vector4f;
 import org.joml.Vector4fc;
 
-import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalDouble;
 
@@ -87,7 +76,7 @@ public final class RenderTargetTestRenderer {
 	private RenderTargetTestRenderer(int width, int height, GpuFormat format) {
 		screenFormat = format;
 		try {
-			pattern = compile("pattern", GpuFormat.RGBA8_UNORM, true, """
+			pattern = FullscreenPipeline.compile("pattern", GpuFormat.RGBA8_UNORM, true, """
 				void main() {
 				    vec3 c = uv.y < 0.5
 				        ? (uv.x < 0.5 ? vec3(1,0,0) : vec3(0,1,0))
@@ -96,12 +85,10 @@ public final class RenderTargetTestRenderer {
 				    color = vec4(c, 1);
 				}
 				""");
-			invert = compile("invert", GpuFormat.RGBA8_UNORM, false, """
+			invert = FullscreenPipeline.compile("invert", GpuFormat.RGBA8_UNORM, false, """
 				void main() { color = vec4(1.0 - texelFetch(InputColor, ivec2(gl_FragCoord.xy), 0).rgb, 1); }
 				""");
-			present = compile("present", format, false, """
-				void main() { color = texelFetch(InputColor, ivec2(gl_FragCoord.xy), 0); }
-				""");
+			present = FullscreenPipeline.present(format);
 			resize(width, height);
 		} catch (RuntimeException | Error failure) {
 			dispose();
@@ -164,48 +151,5 @@ public final class RenderTargetTestRenderer {
 		if (present != null) present.close();
 		if (invert != null) invert.close();
 		if (pattern != null) pattern.close();
-	}
-
-	private static CompiledRenderPipeline compile(String name, GpuFormat format, boolean depth, String body) {
-		var id = Identifier.fromNamespaceAndPath("iris", "target_test/" + name);
-		var builder = RenderPipeline.builder().withLocation(id).withVertexShader(id).withFragmentShader(id)
-			.withColorTargetState(new ColorTargetState(Optional.empty(), format, ColorTargetState.WRITE_ALL))
-			.withPrimitiveTopology(PrimitiveTopology.TRIANGLES).withCull(false);
-		if (depth) {
-			builder.withDepthStencilState(new DepthStencilState(CompareOp.ALWAYS_PASS, true));
-		} else {
-			builder.withBindGroupLayout(BindGroupLayout.builder()
-				.withUniform("InputColor", UniformType.COMBINED_IMAGE_SAMPLER).build());
-		}
-		String fragment = """
-			#version 460 core
-			layout(location=0) in vec2 uv;
-			layout(location=0) out vec4 color;
-			""" + (depth ? "" : "layout(set=0,binding=0) uniform sampler2D InputColor;\n") + body;
-		var source = new ShaderSource() {
-			@Override
-			public String getShader(Identifier shader, ShaderType type) {
-				if (!id.equals(shader)) return null;
-				if (type == ShaderType.FRAGMENT) return fragment;
-				if (type != ShaderType.VERTEX) return null;
-				return """
-					#version 460 core
-					layout(location=0) out vec2 uv;
-					void main() {
-					    uv = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2);
-					    gl_Position = vec4(2.0 * uv - 1.0, 0.5, 1.0);
-					}
-					""";
-			}
-
-			@Override public CachedIncludeSource getInclude(Identifier shader) { return null; }
-			@Override public void close() {}
-		};
-		try {
-			return Objects.requireNonNull(RenderSystem.getDevice().compilePipeline(builder.build(), source, Runnable::run)
-				.join().finishCompile(), "Failed to compile " + id);
-		} finally {
-			source.close();
-		}
 	}
 }
