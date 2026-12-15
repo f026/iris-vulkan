@@ -35,6 +35,7 @@ import net.irisshaders.iris.shaderpack.option.values.OptionValues;
 import net.irisshaders.iris.shaderpack.parsing.BooleanParser;
 import net.irisshaders.iris.shaderpack.preprocessor.JcppProcessor;
 import net.irisshaders.iris.shaderpack.preprocessor.PropertiesPreprocessor;
+import net.irisshaders.iris.shaderpack.loading.ProgramArrayId;
 import net.irisshaders.iris.shaderpack.loading.ProgramId;
 import net.irisshaders.iris.shaderpack.programs.ProgramSource;
 import net.irisshaders.iris.shaderpack.programs.ProgramSet;
@@ -110,29 +111,48 @@ public class ShaderPack {
 		this(root, changedConfigs, environmentDefines, isZip, false);
 	}
 
-	/** Single root program shared by all dimensions. No GL capabilities or properties. */
-	public static ProgramSource loadVulkanFinal(Path root) throws IOException {
-		FinalPackContract.checkDirectory(root);
+	/** Eagerly detach the stages from the pack and its (possibly temporary) ZIP filesystem. */
+	public record VulkanStage(String name, String vertex, String fragment, boolean frame, boolean readsAux) {}
+
+	public static List<VulkanStage> loadVulkanStages(Path root) throws IOException {
+		boolean half = FinalPackContract.checkDirectory(root);
 		var defines = ImmutableList.of(new StringPair("IRIS_VULKAN", "1"));
 		var pack = new ShaderPack(root, Map.of(), defines, root.getFileSystem() != java.nio.file.FileSystems.getDefault(), true);
-		var source = pack.base.get(ProgramId.Final).orElseThrow(() ->
-			new IOException("Missing final.vsh or final.fsh in " + root));
-		var directives = source.getDirectives();
-		if (!java.util.Arrays.equals(directives.getDrawBuffers(), new int[]{0})
-				|| !directives.getMipmappedBuffers().isEmpty()) {
-			throw new IOException("final.fsh requires unsupported draw buffers or mipmaps");
+		var composites = pack.base.getComposite(ProgramArrayId.Composite);
+		List<VulkanStage> stages = new ArrayList<>(3);
+		for (int i = 0; i < 2; i++) {
+			String name = i == 0 ? "composite" : "composite1";
+			if (!Files.isRegularFile(root.resolve(name + ".fsh"))) break;
+			addVulkanStage(stages, composites[i], half && i == 0 ? 1 : 0, half && i == 1);
 		}
-		FinalPackContract.checkSources(source.getVertexSource().orElseThrow(), source.getFragmentSource().orElseThrow());
-		return source;
+		addVulkanStage(stages, pack.base.get(ProgramId.Final).orElseThrow(() ->
+			new IOException("Missing final program")), 0, false);
+		return List.copyOf(stages);
+	}
+
+	private static void addVulkanStage(List<VulkanStage> stages, ProgramSource source, int target, boolean aux) throws IOException {
+		var directives = source.getDirectives();
+		if (!source.isValid() || !java.util.Arrays.equals(directives.getDrawBuffers(), new int[]{target})
+				|| !directives.getMipmappedBuffers().isEmpty()) {
+			throw new IOException(source.getName() + " requires a valid stage pair, target " + target + " and no mipmaps");
+		}
+		String vertex = source.getVertexSource().orElseThrow();
+		String fragment = source.getFragmentSource().orElseThrow();
+		try {
+			FinalPackContract.checkSources(vertex, fragment, aux);
+		} catch (IOException failure) {
+			throw new IOException(source.getName() + ": " + failure.getMessage(), failure);
+		}
+		stages.add(new VulkanStage(source.getName(), vertex, fragment, FinalPackContract.hasFrame(fragment), aux));
 	}
 
 	private ShaderPack(Path root, Map<String, String> changedConfigs, ImmutableList<StringPair> environmentDefines,
-					   boolean isZip, boolean finalOnly) throws IOException {
+					   boolean isZip, boolean vulkanPost) throws IOException {
 		// A null path is not allowed.
 		Objects.requireNonNull(root);
 
 		ArrayList<StringPair> envDefines1 = new ArrayList<>(environmentDefines);
-		if (!finalOnly) envDefines1.addAll(IrisDefines.createIrisReplacements());
+		if (!vulkanPost) envDefines1.addAll(IrisDefines.createIrisReplacements());
 		environmentDefines = ImmutableList.copyOf(envDefines1);
 		ImmutableList.Builder<AbsolutePackPath> starts = ImmutableList.builder();
 		ImmutableList<String> potentialFileNames = ShaderPackSourceNames.POTENTIAL_STARTS;
@@ -190,7 +210,7 @@ public class ShaderPack {
 		this.shaderPackOptions = new ShaderPackOptions(graph, changedConfigs);
 		graph = this.shaderPackOptions.getIncludes();
 
-		if (finalOnly) {
+		if (vulkanPost) {
 			this.shaderProperties = ShaderProperties.empty();
 		} else {
 			List<StringPair> finalEnvironmentDefines = new ArrayList<>(List.copyOf(environmentDefines));
@@ -312,7 +332,7 @@ public class ShaderPack {
 		Iterable<StringPair> finalEnvironmentDefines1 = environmentDefines;
 		this.sourceProvider = (path) -> {
 			String pathString = path.getPathString();
-			if (finalOnly && !pathString.equals("/final.vsh") && !pathString.equals("/final.fsh")) return null;
+			if (vulkanPost && !FinalPackContract.isStage(pathString.substring(1))) return null;
 			// Removes the first "/" in the path if present, and the file
 			// extension in order to represent the path as its program name
 			String programString = pathString.substring(pathString.indexOf("/") == 0 ? 1 : 0, pathString.lastIndexOf("."));

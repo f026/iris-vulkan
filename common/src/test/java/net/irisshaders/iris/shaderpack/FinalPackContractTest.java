@@ -6,7 +6,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import java.nio.file.Path;
 
-/** Standalone checks for the example and the single-sampler profile. */
+/** Standalone checks for the Vulkan post-processing profiles. */
 public final class FinalPackContractTest {
 	public static void main(String[] args) throws IOException {
 		Path root = Path.of(args[0]);
@@ -28,8 +28,59 @@ public final class FinalPackContractTest {
 		reject(vertex, split.replace("binding = 1", "binding = 2"));
 		reject(vertex, split.replace("vec4 irisView", "vec3 irisView"));
 		reject(vertex, split + "layout(std140,set=0,binding=1) uniform IrisFrame { vec4 irisView; };");
+		Path bloom = root.resolve("../../IrisBloom/shaders");
+		if (!FinalPackContract.checkDirectory(bloom)) throw new AssertionError("Missing half-size override");
+		for (String stage : new String[]{"composite", "composite1", "final"}) {
+			String vs = Files.readString(bloom.resolve(stage + ".vsh"));
+			String fs = Files.readString(bloom.resolve(stage + ".fsh"));
+			FinalPackContract.checkSources(vs, fs, stage.equals("composite1"));
+			if (stage.equals("composite1")) {
+				reject(vs, fs);
+				try {
+					FinalPackContract.checkSources(vs, fs.replace("binding = 2", "binding = 3"), true);
+					throw new AssertionError("Invalid auxiliary binding accepted");
+				} catch (IOException expected) {
+					// Wrong descriptor slot.
+				}
+			}
+		}
+		checkStagePairs();
 		checkArchives(root);
 		System.out.println("Final pack contract OK");
+	}
+
+	private static void checkStagePairs() throws IOException {
+		Path root = Files.createTempDirectory("iris-stages");
+		try {
+			Files.createFile(root.resolve("final.vsh"));
+			Files.createFile(root.resolve("final.fsh"));
+			Files.createFile(root.resolve("composite1.vsh"));
+			Files.createFile(root.resolve("composite1.fsh"));
+			rejectDirectory(root);
+			Files.createFile(root.resolve("composite.vsh"));
+			rejectDirectory(root);
+			Files.createFile(root.resolve("composite.fsh"));
+			if (FinalPackContract.checkDirectory(root)) throw new AssertionError("Unexpected half resolution");
+			Files.writeString(root.resolve("shaders.properties"), "size.buffer.colortex1=0.25 0.25");
+			rejectDirectory(root);
+			Files.delete(root.resolve("shaders.properties"));
+			Files.createFile(root.resolve("composite2.fsh"));
+			rejectDirectory(root);
+		} finally {
+			try (var children = Files.list(root)) {
+				for (Path child : children.toList()) Files.delete(child);
+			}
+			Files.delete(root);
+		}
+	}
+
+	private static void rejectDirectory(Path root) {
+		try {
+			FinalPackContract.checkDirectory(root);
+			throw new AssertionError("Unsupported chain accepted");
+		} catch (IOException expected) {
+			// Invalid stage order, missing pair or unsupported profile.
+		}
 	}
 
 	private static void checkArchives(Path root) throws IOException {

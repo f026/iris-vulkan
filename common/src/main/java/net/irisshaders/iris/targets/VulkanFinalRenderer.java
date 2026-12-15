@@ -9,7 +9,7 @@ import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import net.irisshaders.iris.platform.IrisPlatformHelpers;
-import net.irisshaders.iris.shaderpack.FinalPackContract;
+import net.irisshaders.iris.Iris;
 import net.irisshaders.iris.shaderpack.FinalPackFiles;
 import net.irisshaders.iris.shaderpack.ShaderPack;
 
@@ -21,11 +21,11 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
-/** One external fullscreen program. GPU state belongs to the render thread. */
+/** One to three external fullscreen programs. GPU state belongs to the render thread. */
 public final class VulkanFinalRenderer {
 	private static final boolean TEST = Boolean.getBoolean("iris.vulkan.renderTargetTest");
-	private static final System.Logger LOG = System.getLogger("Iris");
 	private static final AtomicBoolean RELOAD = new AtomicBoolean(true);
 	private static volatile String selected = initialSelection();
 	private static volatile String status = "off";
@@ -33,11 +33,16 @@ public final class VulkanFinalRenderer {
 	private static long revision;
 
 	private final GpuFormat format;
-	private final CompiledRenderPipeline present;
-	private record Program(String name, CompiledRenderPipeline pipeline, boolean frame) {}
+	private record Pass(Supplier<String> label, String sampler, CompiledRenderPipeline pipeline, boolean frame, boolean aux) {}
+	private record Program(String name, Pass[] passes, boolean frame, boolean half) {
+		void close() {
+			for (Pass pass : passes) if (pass != null) pass.pipeline().close();
+		}
+	}
 	private Program program;
 	private GpuBuffer frame;
 	private GpuTextureView result;
+	private GpuTextureView intermediate;
 
 	public static Path packs() {
 		return IrisPlatformHelpers.getInstance().getGameDir().resolve("shaderpacks");
@@ -54,7 +59,7 @@ public final class VulkanFinalRenderer {
 		try {
 			if (Files.exists(config())) return Files.readString(config());
 		} catch (IOException failure) {
-			LOG.log(System.Logger.Level.WARNING, "Cannot read Vulkan pack selection", failure);
+			Iris.logger.warn("Cannot read Vulkan pack selection", failure);
 		}
 		return "";
 	}
@@ -108,7 +113,7 @@ public final class VulkanFinalRenderer {
 
 	public static void draw(GpuTextureView scene) {
 		if (scene.getWidth(0) <= 0 || scene.getHeight(0) <= 0) return;
-		boolean reload = RELOAD.getAndSet(false);
+		boolean reload = RELOAD.get() && RELOAD.getAndSet(false);
 		String name = selected;
 		if (name.isBlank() || (active == null && !reload)) return;
 		try {
@@ -122,118 +127,153 @@ public final class VulkanFinalRenderer {
 				active = next;
 				status = name;
 			} else {
-				active.resize(scene);
 				if (reload) {
 					try {
-						var replacement = compile(format, name);
-						try {
-							active.updateFrame(replacement.frame());
-						} catch (RuntimeException | Error failure) {
-							replacement.pipeline().close();
-							throw failure;
-						}
-						var previous = active.program;
-						active.program = replacement;
+						active.replace(scene, name);
 						status = name;
-						previous.pipeline().close();
 					} catch (IOException | RuntimeException failure) {
 						status = active.program.name() + " (failed: " + name + ")";
-						LOG.log(System.Logger.Level.ERROR, "Keeping previous final for " + name, failure);
+						Iris.logger.warn("[Iris Vulkan] Rejected " + name + ", keeping " + active.program.name()
+							+ " until reload. Reason: " + failure, failure);
 					}
 				}
+				active.resize(scene, active.program);
 			}
 			active.render(scene);
 		} catch (IOException | RuntimeException failure) {
 			if (active != null) active.close();
 			active = null;
 			status = "off (failed: " + name + ")";
-			LOG.log(System.Logger.Level.ERROR, "Disabled " + name + " until F3+T", failure);
+			Iris.logger.error("[Iris Vulkan] Disabled " + name + " until F3+T: " + failure, failure);
 		}
 	}
 
 	private VulkanFinalRenderer(GpuTextureView scene, GpuFormat format, String name) throws IOException {
 		this.format = format;
-		program = compile(format, name);
+		replace(scene, name);
+	}
+
+	private static Supplier<String> label(String text) {
+		return () -> text;
+	}
+
+	private void replace(GpuTextureView scene, String name) throws IOException {
+		var sources = FinalPackFiles.read(packs(), name, ShaderPack::loadVulkanStages);
+		int count = sources.size();
+		var next = new Program(name, new Pass[Math.max(2, count)],
+			sources.stream().anyMatch(ShaderPack.VulkanStage::frame), count == 3 && sources.get(1).readsAux());
+		String stage = "setup";
 		try {
-			resize(scene);
-			present = FullscreenPipeline.present(format);
-		} catch (RuntimeException | Error failure) {
-			close();
+			for (int i = 0; i < count; i++) {
+				var source = sources.get(i);
+				stage = source.name();
+				var pipeline = FullscreenPipeline.compile(stage + "_" + ++revision, format, false, "colortex0",
+					source.vertex(), source.fragment(), source.frame(), source.readsAux());
+				next.passes()[i] = new Pass(label("Iris " + stage), "colortex0", pipeline, source.frame(), source.readsAux());
+			}
+			if (count == 1) {
+				stage = "present";
+				next.passes()[1] = new Pass(() -> "Iris present", "InputColor", FullscreenPipeline.present(format), false, false);
+			}
+			stage = "resize";
+			resize(scene, next);
+		} catch (RuntimeException failure) {
+			next.close();
+			throw new IOException(stage + ": " + failure, failure);
+		} catch (Error failure) {
+			next.close();
 			throw failure;
 		}
+		var previous = program;
+		program = next;
+		if (previous != null) previous.close();
+		Iris.logger.info("[Iris Vulkan] Activated " + name + " (" + count + " external passes, half=" + next.half() + ")");
 	}
 
-	private static Program compile(GpuFormat format, String name) throws IOException {
-		var source = FinalPackFiles.read(packs(), name, ShaderPack::loadVulkanFinal);
-		String fragment = source.getFragmentSource().orElseThrow();
-		boolean frame = FinalPackContract.hasFrame(fragment);
-		LOG.log(System.Logger.Level.INFO, "Compiling " + name + " final.vsh + final.fsh for " + format);
-		var pipeline = FullscreenPipeline.compile("final_" + ++revision, format, false, "colortex0",
-			source.getVertexSource().orElseThrow(), fragment, frame);
-		return new Program(name, pipeline, frame);
-	}
-
-	private void updateFrame(boolean required) {
-		if (required && frame == null) {
-			float width = result.getWidth(0);
-			float height = result.getHeight(0);
-			var data = ByteBuffer.allocateDirect(16).order(ByteOrder.nativeOrder());
-			data.putFloat(width).putFloat(height).putFloat(1f / width).putFloat(1f / height).flip();
-			frame = RenderSystem.getDevice().createBuffer(() -> "IrisFrame", GpuBuffer.USAGE_UNIFORM, data);
-		} else if (!required && frame != null) {
-			frame.close();
-			frame = null;
-		}
-	}
-
-	private void resize(GpuTextureView scene) {
-		int width = scene.getWidth(0);
-		int height = scene.getHeight(0);
-		if (result != null && result.getWidth(0) == width && result.getHeight(0) == height) return;
+	private GpuTextureView allocate(int width, int height) {
 		var device = RenderSystem.getDevice();
-		var texture = device.createTexture("Iris final output",
+		var texture = device.createTexture("Iris post-process",
 			GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_TEXTURE_BINDING, format, width, height, 1, 1);
-		GpuTextureView next;
 		try {
-			next = device.createTextureView(texture, 0, 1);
+			return device.createTextureView(texture, 0, 1);
 		} catch (RuntimeException | Error failure) {
 			texture.close();
 			throw failure;
 		}
-		closeResult();
-		result = next;
-		updateFrame(program.frame());
+	}
+
+	// Prepare every replacement before retiring resources used by the last valid chain.
+	private void resize(GpuTextureView scene, Program next) {
+		int w = scene.getWidth(0);
+		int h = scene.getHeight(0);
+		boolean resized = result == null || result.getWidth(0) != w || result.getHeight(0) != h;
+		if (!resized && next == program) return;
+		GpuTextureView full = resized ? null : result;
+		GpuTextureView first = null;
+		GpuBuffer uniform = next.frame() && !resized ? frame : null;
+		try {
+			if (full == null) full = allocate(w, h);
+			if (next.passes().length == 3) {
+				int x = next.half() ? Math.max(1, w / 2) : w;
+				int y = next.half() ? Math.max(1, h / 2) : h;
+				first = intermediate != null && intermediate.getWidth(0) == x && intermediate.getHeight(0) == y
+					? intermediate : allocate(x, y);
+			}
+			if (next.frame() && uniform == null) {
+				var data = ByteBuffer.allocateDirect(16).order(ByteOrder.nativeOrder());
+				data.putFloat(w).putFloat(h).putFloat(1f / w).putFloat(1f / h).flip();
+				uniform = RenderSystem.getDevice().createBuffer(() -> "IrisFrame", GpuBuffer.USAGE_UNIFORM, data);
+			}
+		} catch (RuntimeException | Error failure) {
+			if (first != intermediate) releaseView(first);
+			if (full != result) releaseView(full);
+			throw failure;
+		}
+		if (result != full) releaseView(result);
+		if (intermediate != first) releaseView(intermediate);
+		if (frame != null && frame != uniform) frame.close();
+		frame = uniform;
+		result = full;
+		intermediate = first;
 	}
 
 	private void render(GpuTextureView scene) {
 		var encoder = RenderSystem.getDevice().createCommandEncoder();
 		var sampler = RenderSystem.getSamplerCache().getSampler(AddressMode.CLAMP_TO_EDGE,
 			AddressMode.CLAMP_TO_EDGE, FilterMode.NEAREST, FilterMode.NEAREST, false);
-		try (var pass = encoder.createRenderPass(() -> "Iris external final", result, Optional.empty())) {
-			pass.setPipeline(program.pipeline());
-			if (frame != null) pass.setUniform("IrisFrame", frame.slice());
-			pass.setUniform("colortex0", scene, sampler);
-			pass.draw(3, 1, 0, 0);
-		}
-		try (var pass = encoder.createRenderPass(() -> "Iris final present", scene, Optional.empty())) {
-			pass.setPipeline(present);
-			pass.setUniform("InputColor", result, sampler);
-			pass.draw(3, 1, 0, 0);
+		var linear = program.half() ? RenderSystem.getSamplerCache().getSampler(AddressMode.CLAMP_TO_EDGE,
+			AddressMode.CLAMP_TO_EDGE, FilterMode.LINEAR, FilterMode.LINEAR, false) : sampler;
+		var passes = program.passes();
+		GpuTextureView input = scene;
+		for (int i = 0; i < passes.length; i++) {
+			var step = passes[i];
+			var output = switch (passes.length - i) {
+				case 3 -> intermediate;
+				case 2 -> result;
+				default -> scene;
+			};
+			try (var pass = encoder.createRenderPass(step.label(), output, Optional.empty())) {
+				pass.setPipeline(step.pipeline());
+				pass.setUniform(step.sampler(), step.aux() ? scene : input, output == intermediate ? linear : sampler);
+				if (step.frame()) pass.setUniform("IrisFrame", frame.slice());
+				if (step.aux()) pass.setUniform("colortex1", intermediate, linear);
+				pass.draw(3, 1, 0, 0);
+			}
+			input = output;
 		}
 	}
 
-	private void closeResult() {
-		updateFrame(false);
-		if (result != null) {
-			var texture = result.texture();
-			result.close();
-			texture.close();
-		}
+	private static void releaseView(GpuTextureView view) {
+		if (view == null) return;
+		var texture = view.texture();
+		view.close();
+		texture.close();
 	}
 
 	private void close() {
-		closeResult();
-		if (present != null) present.close();
-		program.pipeline().close();
+		releaseView(intermediate);
+		releaseView(result);
+		if (frame != null) frame.close();
+		program.close();
 	}
 }

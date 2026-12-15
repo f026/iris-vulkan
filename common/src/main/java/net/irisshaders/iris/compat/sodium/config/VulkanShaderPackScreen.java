@@ -19,7 +19,7 @@ public final class VulkanShaderPackScreen extends Screen {
 	private String error = "";
 
 	public VulkanShaderPackScreen(@Nullable Screen parent) {
-		super(Component.literal("Iris Vulkan · final only"));
+		super(Component.literal("Iris Vulkan · post-processing"));
 		this.parent = parent;
 	}
 
