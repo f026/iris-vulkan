@@ -139,6 +139,9 @@ public class ShaderPack {
 		String vertex = source.getVertexSource().orElseThrow();
 		String fragment = source.getFragmentSource().orElseThrow();
 		try {
+			var adapted = VulkanPostAdapter.adapt(vertex, fragment, target == 1, aux);
+			vertex = adapted.vertex();
+			fragment = adapted.fragment();
 			FinalPackContract.checkSources(vertex, fragment, aux);
 		} catch (IOException failure) {
 			throw new IOException(source.getName() + ": " + failure.getMessage(), failure);

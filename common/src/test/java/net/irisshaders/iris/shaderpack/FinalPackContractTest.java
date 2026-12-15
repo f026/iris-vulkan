@@ -44,9 +44,74 @@ public final class FinalPackContractTest {
 				}
 			}
 		}
+		checkAdapter(root.resolve("../../IrisAmber/shaders"), vertex, fragment);
 		checkStagePairs();
 		checkArchives(root);
 		System.out.println("Final pack contract OK");
+	}
+
+	private static void checkAdapter(Path amber, String nativeVertex, String nativeFragment) throws IOException {
+		String vs = Files.readString(amber.resolve("final.vsh"));
+		String fs = Files.readString(amber.resolve("final.fsh"));
+		var direct = VulkanPostAdapter.adapt(nativeVertex, nativeFragment, false, false);
+		if (!direct.vertex().equals(nativeVertex) || !direct.fragment().equals(nativeFragment)) {
+			throw new AssertionError("Native sources changed");
+		}
+
+		var pair = VulkanPostAdapter.adapt(vs, fs, false, false);
+		FinalPackContract.checkSources(pair.vertex(), pair.fragment());
+		String emitted = pair.fragment();
+		if (!FinalPackContract.hasFrame(emitted) || !emitted.contains("irisView.x / irisView.y")
+				|| !emitted.contains("gl_FragCoord.xy * irisView.zw") || !emitted.contains("texture(colortex0")
+				|| emitted.contains("texture2D") || emitted.contains("gl_FragColor")) {
+			throw new AssertionError("Missing or incomplete GLSL 120 adaptation");
+		}
+		var alias = VulkanPostAdapter.adapt(vs.replace("main()", "main(void)"),
+			fs.replace("colortex0", "gcolor").replace("gl_FragColor", "gl_FragData [ 0 ]"), false, false);
+		if (!pair.equals(alias)) throw new AssertionError("Legacy aliases differ");
+
+		String modernVertex = """
+			#version 330 core
+			in vec3 vaPosition;
+			in vec2 vaUV0;
+			out vec2 uv;
+			void main() {
+			    uv = vaUV0;
+			    gl_Position = vec4(vaPosition.xy * 2.0 - 1.0, 0.0, 1.0);
+			}
+			""";
+		String modernFragment = """
+			#version 330 core
+			uniform sampler2D colortex0;
+			in vec2 uv;
+			out vec4 pixel;
+			void main() { pixel = texture(colortex0, uv); }
+			""";
+		var core = VulkanPostAdapter.adapt(modernVertex, modernFragment, true, false);
+		FinalPackContract.checkSources(core.vertex(), core.fragment());
+		if (!core.fragment().contains("floor(irisView.xy * 0.5)")) throw new AssertionError("Half-size UV");
+		var aux = VulkanPostAdapter.adapt(modernVertex, modernFragment.replace("in vec2 uv;",
+			"uniform sampler2D colortex1; in vec2 uv;").replace("texture(colortex0, uv)", "texture(colortex0, uv) + texture(colortex1, uv)"), false, true);
+		FinalPackContract.checkSources(aux.vertex(), aux.fragment(), true);
+
+		rejectAdaptation(vs, fs.replace("viewWidth", "frameTimeCounter"));
+		rejectAdaptation(vs, fs.replace("colortex0", "depthtex0"));
+		rejectAdaptation(vs, fs.replace("gl_FragColor", "gl_FragData[1]"));
+		rejectAdaptation(vs, fs.replace("gl_FragColor =", "gl_FragData[0] = gl_FragColor ="));
+		rejectAdaptation(vs.replace("ftransform()", "ftransform() * 2.0"), fs);
+		rejectAdaptation(vs.replace("texcoord", "otherUV"), fs);
+		rejectAdaptation(vs, fs.replace("uniform float viewWidth;", "uniform float viewWidth, time;"));
+		rejectAdaptation(vs, fs.replace("uniform float viewWidth;", "uniform float viewWidth; uniform float viewWidth;"));
+		rejectAdaptation(vs, fs.replace("#version 120", "#version 330 core"));
+	}
+
+	private static void rejectAdaptation(String vertex, String fragment) {
+		try {
+			VulkanPostAdapter.adapt(vertex, fragment, false, false);
+			throw new AssertionError("Unsupported adaptation accepted");
+		} catch (IOException expected) {
+			// Must be rejected before the renderer replaces the active program.
+		}
 	}
 
 	private static void checkStagePairs() throws IOException {

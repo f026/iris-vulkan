@@ -53,8 +53,12 @@ public final class FinalPackContract {
 		return aux;
 	}
 
+	static String withoutComments(String source) {
+		return COMMENTS.matcher(source).replaceAll(" ");
+	}
+
 	public static boolean hasFrame(String fragment) {
-		return FRAME.matcher(COMMENTS.matcher(fragment).replaceAll(" ")).find();
+		return FRAME.matcher(withoutComments(fragment)).find();
 	}
 
 	static void checkSources(String vertex, String fragment) throws IOException {
@@ -62,8 +66,8 @@ public final class FinalPackContract {
 	}
 
 	static void checkSources(String vertex, String fragment, boolean aux) throws IOException {
-		String vs = COMMENTS.matcher(vertex).replaceAll(" ");
-		String fs = COMMENTS.matcher(fragment).replaceAll(" ");
+		String vs = withoutComments(vertex);
+		String fs = withoutComments(fragment);
 		if (OTHER_RESOURCE.matcher(vs).find()) throw new IOException("Unsupported resource in vertex stage");
 		var sampler = SAMPLER.matcher(fs);
 		if (!sampler.find()) throw new IOException("Fragment stage requires colortex0 at set 0, binding 0");
