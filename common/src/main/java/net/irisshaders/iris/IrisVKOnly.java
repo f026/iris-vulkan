@@ -1,7 +1,7 @@
 package net.irisshaders.iris;
 
 import com.mojang.blaze3d.platform.InputConstants;
-import net.irisshaders.iris.compat.sodium.config.ShaderPackScreenPlaceholder;
+import net.irisshaders.iris.compat.sodium.config.VulkanShaderPackScreen;
 import net.irisshaders.iris.platform.IrisPlatformHelpers;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -20,7 +20,7 @@ public class IrisVKOnly {
     public static void handleKeybinds() {
         if (shaderpackScreenKeybind != null) {
             if (shaderpackScreenKeybind.consumeClick()) {
-                Minecraft.getInstance().gui.setScreen(new ShaderPackScreenPlaceholder(null));
+                Minecraft.getInstance().gui.setScreen(new VulkanShaderPackScreen(null));
             }
         }
     }

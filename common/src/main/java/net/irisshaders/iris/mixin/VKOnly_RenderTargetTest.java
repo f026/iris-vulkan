@@ -30,7 +30,8 @@ public class VKOnly_RenderTargetTest {
 			RenderTargetTestRenderer.release();
 			return;
 		}
-		if (!VulkanFinalRenderer.enabled() && client.gui.screen() == null
+		if (!VulkanFinalRenderer.enabled()) VulkanFinalRenderer.release();
+		if (VulkanFinalRenderer.diagnostic() && client.gui.screen() == null
 				&& ((GpuDeviceAccessor) RenderSystem.getDevice()).getBackend() instanceof VulkanDevice) {
 			RenderTargetTestRenderer.draw(client.gameRenderer.mainRenderTarget().getColorTextureView());
 		}

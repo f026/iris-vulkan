@@ -114,7 +114,7 @@ public class ShaderPack {
 	public static ProgramSource loadVulkanFinal(Path root) throws IOException {
 		FinalPackContract.checkDirectory(root);
 		var defines = ImmutableList.of(new StringPair("IRIS_VULKAN", "1"));
-		var pack = new ShaderPack(root, Map.of(), defines, false, true);
+		var pack = new ShaderPack(root, Map.of(), defines, root.getFileSystem() != java.nio.file.FileSystems.getDefault(), true);
 		var source = pack.base.get(ProgramId.Final).orElseThrow(() ->
 			new IOException("Missing final.vsh or final.fsh in " + root));
 		var directives = source.getDirectives();

@@ -2,6 +2,8 @@ package net.irisshaders.iris.gui.debug;
 
 import net.caffeinemc.mods.sodium.client.render.SodiumWorldRenderer;
 import net.irisshaders.iris.Iris;
+import net.irisshaders.iris.mixin.IrisMixinPlugin;
+import net.irisshaders.iris.targets.VulkanFinalRenderer;
 import net.irisshaders.iris.gui.option.IrisVideoSettings;
 import net.irisshaders.iris.shadows.ShadowRenderer;
 import net.minecraft.client.Minecraft;
@@ -15,6 +17,10 @@ import org.jetbrains.annotations.Nullable;
 public class IrisDebugEntry implements DebugScreenEntry {
 	@Override
 	public void display(DebugScreenDisplayer debugScreenDisplayer, @Nullable Level level, @Nullable LevelChunk levelChunk, @Nullable LevelChunk levelChunk2) {
+		if (IrisMixinPlugin.usingVulkan) {
+			debugScreenDisplayer.addToGroup(Identifier.fromNamespaceAndPath("iris", "name"), "[Iris Vulkan] " + VulkanFinalRenderer.status());
+			return;
+		}
 		debugScreenDisplayer.addToGroup(Identifier.fromNamespaceAndPath("iris", "name"), "[" + Iris.MODNAME + "] Version: " + Iris.getFormattedVersion());
 
 		if (Iris.getIrisConfig().areShadersEnabled()) {

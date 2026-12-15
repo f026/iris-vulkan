@@ -48,7 +48,7 @@ public class IrisConfig implements ConfigEntryPoint {
                         builder.createExternalPage()
                                 .setName(Component.translatable("options.iris.shaderPackSelection.title"))
                                 .setScreenConsumer(i ->
-                                        Minecraft.getInstance().gui.setScreen(vk ? new ShaderPackScreenPlaceholder(i) : new ShaderPackScreen(i)))
+                                        Minecraft.getInstance().gui.setScreen(vk ? new VulkanShaderPackScreen(i) : new ShaderPackScreen(i)))
                 );
 
         if (!vk) {

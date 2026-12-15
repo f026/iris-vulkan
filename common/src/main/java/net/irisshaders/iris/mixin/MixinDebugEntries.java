@@ -21,6 +21,7 @@ public abstract class MixinDebugEntries {
 	@Inject(method = "<clinit>", at = @At(value = "RETURN"))
 	private static void onInit(CallbackInfo ci) {
 		register(Identifier.fromNamespaceAndPath("iris", "iris"), new IrisDebugEntry());
+		if (IrisMixinPlugin.usingVulkan) return;
 		register(Identifier.fromNamespaceAndPath("iris", "debug"), new IrisTrueDebugEntry());
 	}
 }

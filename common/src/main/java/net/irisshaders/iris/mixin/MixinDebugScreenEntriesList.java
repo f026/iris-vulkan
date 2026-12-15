@@ -28,7 +28,7 @@ public class MixinDebugScreenEntriesList {
 			this.allStatuses.put(Identifier.fromNamespaceAndPath("iris", "iris"), DebugScreenEntryStatus.IN_OVERLAY);
 		}
 
-		if (PlatformRuntimeInformation.getInstance().isDevelopmentEnvironment() && !this.allStatuses.containsKey(Identifier.fromNamespaceAndPath("iris", "debug"))) {
+		if (!IrisMixinPlugin.usingVulkan && PlatformRuntimeInformation.getInstance().isDevelopmentEnvironment() && !this.allStatuses.containsKey(Identifier.fromNamespaceAndPath("iris", "debug"))) {
 			this.allStatuses.put(Identifier.fromNamespaceAndPath("iris", "debug"), DebugScreenEntryStatus.IN_OVERLAY);
 		}
     }

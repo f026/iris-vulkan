@@ -38,11 +38,11 @@ final class FullscreenPipeline {
 			layout(location=0) in vec2 uv;
 			layout(location=0) out vec4 color;
 			""" + (depth ? "" : "layout(set=0,binding=0) uniform sampler2D InputColor;\n") + body;
-		return compile(name, format, depth, "InputColor", VERTEX, fragment);
+		return compile(name, format, depth, "InputColor", VERTEX, fragment, false);
 	}
 
 	static CompiledRenderPipeline compile(String name, GpuFormat format, boolean depth, String sampler,
-										  String vertex, String fragment) {
+										  String vertex, String fragment, boolean frame) {
 		var id = Identifier.fromNamespaceAndPath("iris", "target_test/" + name);
 		var builder = RenderPipeline.builder().withLocation(id).withVertexShader(id).withFragmentShader(id)
 			.withColorTargetState(new ColorTargetState(Optional.empty(), format, ColorTargetState.WRITE_ALL))
@@ -50,8 +50,10 @@ final class FullscreenPipeline {
 		if (depth) {
 			builder.withDepthStencilState(new DepthStencilState(CompareOp.ALWAYS_PASS, true));
 		} else {
-			builder.withBindGroupLayout(BindGroupLayout.builder()
-				.withUniform(sampler, UniformType.COMBINED_IMAGE_SAMPLER).build());
+			var layout = BindGroupLayout.builder()
+				.withUniform(sampler, UniformType.COMBINED_IMAGE_SAMPLER);
+			if (frame) layout.withUniform("IrisFrame", UniformType.UNIFORM_BUFFER);
+			builder.withBindGroupLayout(layout.build());
 		}
 		var source = new ShaderSource() {
 			@Override
