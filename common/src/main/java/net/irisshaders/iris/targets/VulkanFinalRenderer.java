@@ -3,6 +3,7 @@ package net.irisshaders.iris.targets;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
 import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
 import com.mojang.renderpearl.api.textures.AddressMode;
 import com.mojang.renderpearl.api.textures.FilterMode;
@@ -12,6 +13,7 @@ import net.irisshaders.iris.platform.IrisPlatformHelpers;
 import net.irisshaders.iris.Iris;
 import net.irisshaders.iris.shaderpack.FinalPackFiles;
 import net.irisshaders.iris.shaderpack.ShaderPack;
+import net.minecraft.world.item.ItemStack;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -34,8 +36,9 @@ public final class VulkanFinalRenderer {
 
 	private final GpuFormat format;
 	private record Pass(Supplier<String> label, String sampler, CompiledRenderPipeline pipeline, boolean frame, boolean aux) {}
-	private record Program(String name, Pass[] passes, boolean frame, boolean half) {
+	private record Program(String name, Pass[] passes, boolean frame, boolean half, boolean readsDepth, HandLights lights) {
 		void close() {
+			if (lights != null) lights.close();
 			for (Pass pass : passes) if (pass != null) pass.pipeline().close();
 		}
 	}
@@ -93,6 +96,10 @@ public final class VulkanFinalRenderer {
 		return TEST;
 	}
 
+	public static boolean emitsHandLight(ItemStack stack) {
+		return enabled() && active != null && active.program.lights() != null && HandLights.emits(stack);
+	}
+
 	public static boolean enabled() {
 		return !selected.isBlank();
 	}
@@ -111,7 +118,7 @@ public final class VulkanFinalRenderer {
 		}
 	}
 
-	public static void draw(GpuTextureView scene) {
+	public static void beforeHud(GpuTextureView scene, GpuTextureView depth) {
 		if (scene.getWidth(0) <= 0 || scene.getHeight(0) <= 0) return;
 		boolean reload = RELOAD.get() && RELOAD.getAndSet(false);
 		String name = selected;
@@ -122,14 +129,14 @@ public final class VulkanFinalRenderer {
 			}
 			GpuFormat format = scene.texture().getFormat();
 			if (active == null || active.format != format) {
-				var next = new VulkanFinalRenderer(scene, format, name);
+				var next = new VulkanFinalRenderer(scene, depth, format, name);
 				if (active != null) active.close();
 				active = next;
 				status = name;
 			} else {
 				if (reload) {
 					try {
-						active.replace(scene, name);
+						active.replace(scene, depth, name);
 						status = name;
 					} catch (IOException | RuntimeException failure) {
 						status = active.program.name() + " (failed: " + name + ")";
@@ -139,36 +146,64 @@ public final class VulkanFinalRenderer {
 				}
 				active.resize(scene, active.program);
 			}
-			active.render(scene);
+			if (active.program.readsDepth()) {
+				checkDepth(scene, depth);
+				var lights = active.program.lights();
+				var pair = lights == null ? null : lights.current();
+				if (lights == null || pair != null) active.render(scene, depth, pair);
+			}
 		} catch (IOException | RuntimeException failure) {
-			if (active != null) active.close();
-			active = null;
-			status = "off (failed: " + name + ")";
-			Iris.logger.error("[Iris Vulkan] Disabled " + name + " until F3+T: " + failure, failure);
+			disable(name, failure);
 		}
 	}
 
-	private VulkanFinalRenderer(GpuTextureView scene, GpuFormat format, String name) throws IOException {
+	public static void afterHud(GpuTextureView scene) {
+		if (active == null || active.program.readsDepth()) return;
+		try {
+			active.render(scene, null, null);
+		} catch (RuntimeException failure) {
+			disable(active.program.name(), failure);
+		}
+	}
+
+	private static void disable(String name, Exception failure) {
+		if (active != null) active.close();
+		active = null;
+		status = "off (failed: " + name + ")";
+		Iris.logger.error("[Iris Vulkan] Disabled " + name + " until F3+T: " + failure, failure);
+	}
+
+	private static void checkDepth(GpuTextureView scene, GpuTextureView depth) {
+		if (depth == null || (depth.texture().usage() & GpuTexture.USAGE_TEXTURE_BINDING) == 0
+				|| depth.getWidth(0) != scene.getWidth(0) || depth.getHeight(0) != scene.getHeight(0)) {
+			throw new IllegalStateException("Missing, non-sampleable or mismatched scene depth");
+		}
+	}
+
+	private VulkanFinalRenderer(GpuTextureView scene, GpuTextureView depth, GpuFormat format, String name) throws IOException {
 		this.format = format;
-		replace(scene, name);
+		replace(scene, depth, name);
 	}
 
 	private static Supplier<String> label(String text) {
 		return () -> text;
 	}
 
-	private void replace(GpuTextureView scene, String name) throws IOException {
+	private void replace(GpuTextureView scene, GpuTextureView depth, String name) throws IOException {
 		var sources = FinalPackFiles.read(packs(), name, ShaderPack::loadVulkanStages);
 		int count = sources.size();
+		boolean readsDepth = sources.get(0).readsDepth();
+		if (readsDepth) checkDepth(scene, depth);
 		var next = new Program(name, new Pass[Math.max(2, count)],
-			sources.stream().anyMatch(ShaderPack.VulkanStage::frame), count == 3 && sources.get(1).readsAux());
+			sources.stream().anyMatch(ShaderPack.VulkanStage::frame), count == 3 && sources.get(1).readsAux(), readsDepth,
+			sources.get(0).handLights() ? new HandLights() : null);
 		String stage = "setup";
 		try {
 			for (int i = 0; i < count; i++) {
 				var source = sources.get(i);
 				stage = source.name();
 				var pipeline = FullscreenPipeline.compile(stage + "_" + ++revision, format, false, "colortex0",
-					source.vertex(), source.fragment(), source.frame(), source.readsAux());
+					source.vertex(), source.fragment(), source.frame(), source.readsAux(), source.readsDepth(), source.handLights());
 				next.passes()[i] = new Pass(label("Iris " + stage), "colortex0", pipeline, source.frame(), source.readsAux());
 			}
 			if (count == 1) {
@@ -237,7 +272,7 @@ public final class VulkanFinalRenderer {
 		intermediate = first;
 	}
 
-	private void render(GpuTextureView scene) {
+	private void render(GpuTextureView scene, GpuTextureView depth, GpuBufferSlice lights) {
 		var encoder = RenderSystem.getDevice().createCommandEncoder();
 		var sampler = RenderSystem.getSamplerCache().getSampler(AddressMode.CLAMP_TO_EDGE,
 			AddressMode.CLAMP_TO_EDGE, FilterMode.NEAREST, FilterMode.NEAREST, false);
@@ -255,6 +290,11 @@ public final class VulkanFinalRenderer {
 			try (var pass = encoder.createRenderPass(step.label(), output, Optional.empty())) {
 				pass.setPipeline(step.pipeline());
 				pass.setUniform(step.sampler(), step.aux() ? scene : input, output == intermediate ? linear : sampler);
+				if (i == 0 && program.readsDepth()) pass.setUniform("depthtex0", depth, sampler);
+				if (i == 0 && lights != null) {
+					pass.setUniform("IrisHandLight", lights);
+					pass.setUniform("Projection", RenderSystem.getProjectionMatrixBuffer());
+				}
 				if (step.frame()) pass.setUniform("IrisFrame", frame.slice());
 				if (step.aux()) pass.setUniform("colortex1", intermediate, linear);
 				pass.draw(3, 1, 0, 0);

@@ -28,6 +28,30 @@ public final class FinalPackContractTest {
 		reject(vertex, split.replace("binding = 1", "binding = 2"));
 		reject(vertex, split.replace("vec4 irisView", "vec3 irisView"));
 		reject(vertex, split + "layout(std140,set=0,binding=1) uniform IrisFrame { vec4 irisView; };");
+		String depth = Files.readString(root.resolve("../../IrisDepth/shaders/final.fsh"));
+		if (!FinalPackContract.checkSources(vertex, depth, false)
+				|| FinalPackContract.checkSources(vertex, fragment + "/*" + depth + "*/", false)) {
+			throw new AssertionError("Incorrect depth profile detection");
+		}
+		reject(vertex, depth.replace("binding = 1", "binding = 2"));
+		reject(vertex, depth.replace("depthtex0", "depthtex1"));
+		reject(vertex, depth + "layout(set=0,binding=1) uniform sampler2D depthtex0;");
+		reject(vertex, split + "layout(set=0,binding=1) uniform sampler2D depthtex0;");
+		Path hand = root.resolve("../../IrisHandLight/shaders");
+		String lightVertex = Files.readString(hand.resolve("final.vsh"));
+		String lightFragment = Files.readString(hand.resolve("final.fsh"));
+		if (!FinalPackContract.checkSources(lightVertex, lightFragment, false)
+				|| !FinalPackContract.hasHandLights(lightFragment)
+				|| FinalPackContract.hasHandLights(depth + "/*" + lightFragment + "*/")) {
+			throw new AssertionError("Incorrect hand light profile");
+		}
+		reject(vertex, lightFragment);
+		reject(lightVertex, depth);
+		reject(lightVertex.replace("binding = 3", "binding = 1"), lightFragment);
+		reject(lightVertex, lightFragment.replace("binding = 2", "binding = 3"));
+		reject(lightVertex, lightFragment.replace("depthtex0", "depthtex1"));
+		reject(lightVertex, lightFragment.replace("vec4 leftLight", "vec3 leftLight"));
+		reject(lightVertex, lightFragment + "uniform sampler2D another;");
 		Path bloom = root.resolve("../../IrisBloom/shaders");
 		if (!FinalPackContract.checkDirectory(bloom)) throw new AssertionError("Missing half-size override");
 		for (String stage : new String[]{"composite", "composite1", "final"}) {

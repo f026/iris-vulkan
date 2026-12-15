@@ -38,11 +38,11 @@ final class FullscreenPipeline {
 			layout(location=0) in vec2 uv;
 			layout(location=0) out vec4 color;
 			""" + (depth ? "" : "layout(set=0,binding=0) uniform sampler2D InputColor;\n") + body;
-		return compile(name, format, depth, "InputColor", VERTEX, fragment, false, false);
+		return compile(name, format, depth, "InputColor", VERTEX, fragment, false, false, false, false);
 	}
 
 	static CompiledRenderPipeline compile(String name, GpuFormat format, boolean depth, String sampler,
-										  String vertex, String fragment, boolean frame, boolean aux) {
+										  String vertex, String fragment, boolean frame, boolean aux, boolean readsDepth, boolean handLights) {
 		var id = Identifier.fromNamespaceAndPath("iris", "target_test/" + name);
 		var builder = RenderPipeline.builder().withLocation(id).withVertexShader(id).withFragmentShader(id)
 			.withColorTargetState(new ColorTargetState(Optional.empty(), format, ColorTargetState.WRITE_ALL))
@@ -52,6 +52,11 @@ final class FullscreenPipeline {
 		} else {
 			var layout = BindGroupLayout.builder()
 				.withUniform(sampler, UniformType.COMBINED_IMAGE_SAMPLER);
+			if (readsDepth) layout.withUniform("depthtex0", UniformType.COMBINED_IMAGE_SAMPLER);
+			if (handLights) {
+				layout.withUniform("IrisHandLight", UniformType.UNIFORM_BUFFER);
+				layout.withUniform("Projection", UniformType.UNIFORM_BUFFER);
+			}
 			if (frame) layout.withUniform("IrisFrame", UniformType.UNIFORM_BUFFER);
 			if (aux) layout.withUniform("colortex1", UniformType.COMBINED_IMAGE_SAMPLER);
 			builder.withBindGroupLayout(layout.build());

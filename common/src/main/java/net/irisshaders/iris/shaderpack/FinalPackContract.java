@@ -13,6 +13,13 @@ public final class FinalPackContract {
 		"layout\\s*\\(\\s*set\\s*=\\s*0\\s*,\\s*binding\\s*=\\s*0\\s*\\)\\s*uniform\\s+sampler2D\\s+colortex0\\s*;");
 	private static final Pattern AUX = Pattern.compile(
 		"layout\\s*\\(\\s*set\\s*=\\s*0\\s*,\\s*binding\\s*=\\s*2\\s*\\)\\s*uniform\\s+sampler2D\\s+colortex1\\s*;");
+	private static final Pattern DEPTH = Pattern.compile(
+		"layout\\s*\\(\\s*set\\s*=\\s*0\\s*,\\s*binding\\s*=\\s*1\\s*\\)\\s*uniform\\s+sampler2D\\s+depthtex0\\s*;");
+	private static final Pattern LIGHTS = Pattern.compile(
+		"layout\\s*\\(\\s*std140\\s*,\\s*set\\s*=\\s*0\\s*,\\s*binding\\s*=\\s*2\\s*\\)\\s*uniform\\s+IrisHandLight\\s*\\{"
+			+ "\\s*vec4\\s+leftLight\\s*;\\s*vec4\\s+rightLight\\s*;\\s*\\}\\s*;");
+	private static final Pattern PROJECTION = Pattern.compile(
+		"layout\\s*\\(\\s*std140\\s*,\\s*set\\s*=\\s*0\\s*,\\s*binding\\s*=\\s*3\\s*\\)\\s*uniform\\s+Projection\\s*\\{\\s*mat4\\s+ProjMat\\s*;\\s*\\}\\s*;");
 	private static final Pattern FRAME = Pattern.compile(
 		"layout\\s*\\(\\s*std140\\s*,\\s*set\\s*=\\s*0\\s*,\\s*binding\\s*=\\s*1\\s*\\)\\s*uniform\\s+IrisFrame\\s*\\{\\s*vec4\\s+irisView\\s*;\\s*\\}\\s*;");
 	private static final Pattern OTHER_RESOURCE = Pattern.compile("\\b(uniform|buffer|shared|image\\w+|sampler\\w+|subpassInput|gl_FragDepth)\\b");
@@ -57,6 +64,10 @@ public final class FinalPackContract {
 		return COMMENTS.matcher(source).replaceAll(" ");
 	}
 
+	static boolean hasHandLights(String fragment) {
+		return LIGHTS.matcher(withoutComments(fragment)).find();
+	}
+
 	public static boolean hasFrame(String fragment) {
 		return FRAME.matcher(withoutComments(fragment)).find();
 	}
@@ -65,9 +76,17 @@ public final class FinalPackContract {
 		checkSources(vertex, fragment, false);
 	}
 
-	static void checkSources(String vertex, String fragment, boolean aux) throws IOException {
+	static boolean checkSources(String vertex, String fragment, boolean aux) throws IOException {
 		String vs = withoutComments(vertex);
 		String fs = withoutComments(fragment);
+		boolean lights = LIGHTS.matcher(fs).find();
+		if (lights) {
+			if (!DEPTH.matcher(fs).find() || !PROJECTION.matcher(vs).find()) {
+				throw new IOException("IrisHandLight requires depthtex0 and vertex Projection at binding 3");
+			}
+			vs = PROJECTION.matcher(vs).replaceFirst("");
+			fs = LIGHTS.matcher(fs).replaceFirst("");
+		}
 		if (OTHER_RESOURCE.matcher(vs).find()) throw new IOException("Unsupported resource in vertex stage");
 		var sampler = SAMPLER.matcher(fs);
 		if (!sampler.find()) throw new IOException("Fragment stage requires colortex0 at set 0, binding 0");
@@ -78,11 +97,17 @@ public final class FinalPackContract {
 			}
 			remaining = AUX.matcher(remaining).replaceFirst("");
 		}
-		remaining = FRAME.matcher(remaining).replaceFirst("");
+		// Native depth profile uses the second slot instead of IrisFrame.
+		boolean depth = DEPTH.matcher(remaining).find();
+		if (depth && (aux || FRAME.matcher(remaining).find())) {
+			throw new IOException("depthtex0 cannot share binding 1 with IrisFrame");
+		}
+		remaining = (depth ? DEPTH : FRAME).matcher(remaining).replaceFirst("");
 		if (OTHER_RESOURCE.matcher(remaining).find()) throw new IOException("Unsupported resource in fragment stage");
 		var output = COLOR.matcher(remaining);
 		if (!output.find() || Pattern.compile("\\bout\\b").matcher(output.replaceFirst("")).find()) {
 			throw new IOException("Fragment stage requires one vec4 output at location 0");
 		}
+		return depth;
 	}
 }

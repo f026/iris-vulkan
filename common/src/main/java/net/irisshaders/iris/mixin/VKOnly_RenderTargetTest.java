@@ -14,11 +14,22 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(GameRenderer.class)
 public class VKOnly_RenderTargetTest {
+	// render3dHud may clear the main depth texture for the hand.
+	@Inject(method = "renderLevel", at = @At(value = "INVOKE",
+		target = "Lnet/minecraft/client/renderer/GameRenderer;render3dHud(Lnet/minecraft/client/renderer/state/level/CameraRenderState;Lnet/minecraft/client/renderer/state/level/PlayerRenderState;Lnet/minecraft/client/renderer/state/OptionsRenderState;Z)V"), require = 1)
+	private void iris$beforeHud(CallbackInfo ci) {
+		if (VulkanFinalRenderer.enabled()
+				&& ((GpuDeviceAccessor) RenderSystem.getDevice()).getBackend() instanceof VulkanDevice) {
+			var target = Minecraft.getInstance().gameRenderer.mainRenderTarget();
+			VulkanFinalRenderer.beforeHud(target.getColorTextureView(), target.getDepthTextureView());
+		}
+	}
+
 	@Inject(method = "renderLevel", at = @At("TAIL"))
 	private void iris$finalPass(CallbackInfo ci) {
 		if (VulkanFinalRenderer.enabled()
 				&& ((GpuDeviceAccessor) RenderSystem.getDevice()).getBackend() instanceof VulkanDevice) {
-			VulkanFinalRenderer.draw(Minecraft.getInstance().gameRenderer.mainRenderTarget().getColorTextureView());
+			VulkanFinalRenderer.afterHud(Minecraft.getInstance().gameRenderer.mainRenderTarget().getColorTextureView());
 		}
 	}
 

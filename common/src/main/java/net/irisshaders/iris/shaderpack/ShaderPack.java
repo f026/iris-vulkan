@@ -112,7 +112,7 @@ public class ShaderPack {
 	}
 
 	/** Eagerly detach the stages from the pack and its (possibly temporary) ZIP filesystem. */
-	public record VulkanStage(String name, String vertex, String fragment, boolean frame, boolean readsAux) {}
+	public record VulkanStage(String name, String vertex, String fragment, boolean frame, boolean readsAux, boolean readsDepth, boolean handLights) {}
 
 	public static List<VulkanStage> loadVulkanStages(Path root) throws IOException {
 		boolean half = FinalPackContract.checkDirectory(root);
@@ -138,15 +138,20 @@ public class ShaderPack {
 		}
 		String vertex = source.getVertexSource().orElseThrow();
 		String fragment = source.getFragmentSource().orElseThrow();
+		boolean depth;
 		try {
 			var adapted = VulkanPostAdapter.adapt(vertex, fragment, target == 1, aux);
 			vertex = adapted.vertex();
 			fragment = adapted.fragment();
-			FinalPackContract.checkSources(vertex, fragment, aux);
+			depth = FinalPackContract.checkSources(vertex, fragment, aux);
+			if (depth && (!stages.isEmpty() || !"final".equals(source.getName()))) {
+				throw new IOException("depthtex0 requires a final-only pack");
+			}
 		} catch (IOException failure) {
 			throw new IOException(source.getName() + ": " + failure.getMessage(), failure);
 		}
-		stages.add(new VulkanStage(source.getName(), vertex, fragment, FinalPackContract.hasFrame(fragment), aux));
+		stages.add(new VulkanStage(source.getName(), vertex, fragment, FinalPackContract.hasFrame(fragment), aux, depth,
+			FinalPackContract.hasHandLights(fragment)));
 	}
 
 	private ShaderPack(Path root, Map<String, String> changedConfigs, ImmutableList<StringPair> environmentDefines,

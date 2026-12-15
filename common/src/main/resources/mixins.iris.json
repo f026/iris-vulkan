@@ -86,6 +86,7 @@
     "MixinWindow",
     "VKOnly_InitKeys",
     "VKOnly_RenderTargetTest",
+    "VKOnly_HandLight",
     "VKOnly_RenderTargetReload",
     "VKOnly_RenderTargetShutdown",
     "UndoReverseZOne",
