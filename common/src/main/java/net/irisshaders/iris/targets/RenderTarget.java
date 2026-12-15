@@ -75,10 +75,15 @@ public class RenderTarget {
 		} else {
 			this.mainTexture = 0;
 			this.altTexture = 0;
-			this.mainGpuTexture = createGpuTexture("main");
-			this.altGpuTexture = createGpuTexture("alt");
-			this.mainGpuTextureView = RenderSystem.getDevice().createTextureView(mainGpuTexture);
-			this.altGpuTextureView = RenderSystem.getDevice().createTextureView(altGpuTexture);
+			try {
+				mainGpuTexture = createGpuTexture("main");
+				altGpuTexture = createGpuTexture("alt");
+				mainGpuTextureView = RenderSystem.getDevice().createTextureView(mainGpuTexture, 0, 1);
+				altGpuTextureView = RenderSystem.getDevice().createTextureView(altGpuTexture, 0, 1);
+			} catch (RuntimeException | Error failure) {
+				closeGpuTextures();
+				throw failure;
+			}
 		}
 	}
 
@@ -104,22 +109,11 @@ public class RenderTarget {
 	}
 
 	private GpuTexture createGpuTexture(String attachment) {
-		int usage = GpuTexture.USAGE_TEXTURE_BINDING
-			| GpuTexture.USAGE_RENDER_ATTACHMENT
-			| GpuTexture.USAGE_COPY_SRC
-			| GpuTexture.USAGE_COPY_DST;
-		int mipLevels = 32 - Integer.numberOfLeadingZeros(Math.max(width, height));
+		// The GPU path currently supports only base-level rendering and sampling.
+		int usage = GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_RENDER_ATTACHMENT;
 		String label = name == null ? null : name + " " + attachment;
 		return RenderSystem.getDevice().createTexture(label, usage,
-			GpuTextureFormats.toGpuFormat(internalFormat), width, height, 1, mipLevels);
-	}
-
-	private void recreateGpuTextures() {
-		closeGpuTextures();
-		mainGpuTexture = createGpuTexture("main");
-		altGpuTexture = createGpuTexture("alt");
-		mainGpuTextureView = RenderSystem.getDevice().createTextureView(mainGpuTexture);
-		altGpuTextureView = RenderSystem.getDevice().createTextureView(altGpuTexture);
+			GpuTextureFormats.toGpuFormat(internalFormat), width, height, 1, 1);
 	}
 
 	private void closeGpuTextures() {
@@ -149,15 +143,13 @@ public class RenderTarget {
 	void resize(int width, int height) {
 		requireValid();
 
+		if (!openGlBackend) {
+			throw new IllegalStateException("Replace GPU targets together through RenderTargets.resizeIfNeeded");
+		}
 		this.width = width;
 		this.height = height;
-
-		if (openGlBackend) {
-			resizeTexture(mainTexture, width, height, false);
-			resizeTexture(altTexture, width, height, true);
-		} else {
-			recreateGpuTextures();
-		}
+		resizeTexture(mainTexture, width, height, false);
+		resizeTexture(altTexture, width, height, true);
 	}
 
 	public InternalTextureFormat getInternalFormat() {
@@ -275,6 +267,9 @@ public class RenderTarget {
 	}
 
 	public void turnOnMips(boolean alt) {
+		if (!openGlBackend) {
+			throw new UnsupportedOperationException("GPU render targets only have mip level zero");
+		}
 		if (alt) {
 			this.mipmapsOnAlt = true;
 		} else {

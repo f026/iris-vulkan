@@ -69,6 +69,10 @@ public class IrisMixinPlugin implements IMixinConfigPlugin {
 
 	@Override
 	public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if (mixinClassName.equals("net.irisshaders.iris.mixin.GpuDeviceAccessor")) return true;
+        if (mixinClassName.contains("VKOnly_RenderTarget")) {
+            return usingVulkan && Boolean.getBoolean("iris.vulkan.renderTargetTest");
+        }
         if (mixinClassName.contains("VKOnly")) return usingVulkan;
 		return !usingVulkan;
 	}

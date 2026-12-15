@@ -4,25 +4,32 @@ import com.mojang.renderpearl.api.commands.CommandEncoder;
 import com.mojang.renderpearl.api.commands.RenderPass;
 import com.mojang.renderpearl.api.commands.RenderPassDescriptor;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
+import org.joml.Vector4fc;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.OptionalDouble;
 import java.util.function.Supplier;
 
 /**
  * Backend-independent render-pass attachments for Iris render targets.
  *
  * Color texture views are borrowed from RenderTarget and remain owned by it.
- * The optional depth view is created by this object and released by close().
+ * The optional depth view belongs to RenderTargets. Closing invalidates only this binding.
  */
 public final class GpuFramebuffer implements AutoCloseable {
 	private final List<GpuTextureView> colorAttachments;
 	private final GpuTextureView depthAttachment;
 	private final int width;
 	private final int height;
+	private final RenderTargets owner;
+	private final long generation;
 	private boolean closed;
 
-	GpuFramebuffer(List<GpuTextureView> colorAttachments, GpuTextureView depthAttachment) {
+	GpuFramebuffer(RenderTargets owner, List<GpuTextureView> colorAttachments, GpuTextureView depthAttachment) {
+		this.owner = owner;
+		this.generation = owner.generation();
 		this.colorAttachments = new ArrayList<>(colorAttachments);
 		this.depthAttachment = depthAttachment;
 
@@ -61,8 +68,13 @@ public final class GpuFramebuffer implements AutoCloseable {
 	}
 
 	public RenderPass begin(CommandEncoder encoder, Supplier<String> label) {
-		if (closed) {
-			throw new IllegalStateException("Attempted to use a closed GPU framebuffer");
+		return begin(encoder, label, Optional.empty(), OptionalDouble.empty());
+	}
+
+	public RenderPass begin(CommandEncoder encoder, Supplier<String> label,
+							Optional<Vector4fc> colorClear, OptionalDouble depthClear) {
+		if (closed || generation != owner.generation()) {
+			throw new IllegalStateException("Closed or stale GPU framebuffer");
 		}
 
 		RenderPassDescriptor.Builder descriptor = RenderPassDescriptor.builder(label);
@@ -70,11 +82,11 @@ public final class GpuFramebuffer implements AutoCloseable {
 			if (colorAttachment == null) {
 				descriptor.withUnusedColorAttachment();
 			} else {
-				descriptor.withColorAttachment(colorAttachment);
+				descriptor.withColorAttachment(colorAttachment, colorClear);
 			}
 		}
 		if (depthAttachment != null) {
-			descriptor.withDepthAttachment(depthAttachment);
+			descriptor.withDepthAttachment(depthAttachment, depthClear);
 		}
 		descriptor.withRenderArea(new RenderPass.RenderArea(0, 0, width, height));
 
@@ -83,12 +95,6 @@ public final class GpuFramebuffer implements AutoCloseable {
 
 	@Override
 	public void close() {
-		if (closed) {
-			return;
-		}
 		closed = true;
-		if (depthAttachment != null) {
-			depthAttachment.close();
-		}
 	}
 }

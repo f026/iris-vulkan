@@ -2,17 +2,16 @@ package net.irisshaders.iris.targets;
 
 import com.google.common.collect.ImmutableSet;
 import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.backend.opengl.GlDevice;
 import com.mojang.renderpearl.backend.opengl.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.renderpearl.api.textures.AddressMode;
-import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import net.irisshaders.iris.gl.IrisRenderSystem;
 import net.irisshaders.iris.gl.framebuffer.GlFramebuffer;
 import net.irisshaders.iris.gl.texture.DepthBufferFormat;
 import net.irisshaders.iris.gl.texture.DepthCopyStrategy;
-import net.irisshaders.iris.platform.IrisPlatformHelpers;
+import net.irisshaders.iris.mixin.GpuDeviceAccessor;
 import net.irisshaders.iris.shaderpack.properties.PackDirectives;
 import net.irisshaders.iris.shaderpack.properties.PackRenderTargetDirectives;
 import org.joml.Vector2i;
@@ -25,7 +24,10 @@ import java.util.List;
 import java.util.Map;
 
 public class RenderTargets {
-	private final RenderTarget[] targets;
+	private RenderTarget[] targets;
+	private final boolean openGl;
+	private GpuTextureView depthView;
+	private long generation;
 	private GpuTexture noTranslucents;
 	private GpuTexture noHand;
 	private final GlFramebuffer depthSourceFb;
@@ -54,7 +56,6 @@ public class RenderTargets {
 
 		this.currentDepthTexture = depthTexture;
 		this.currentDepthFormat = depthFormat;
-		this.copyStrategy = DepthCopyStrategy.fastest(currentDepthFormat.isCombinedStencil());
 
 		this.cachedWidth = width;
 		this.cachedHeight = height;
@@ -66,6 +67,13 @@ public class RenderTargets {
 		// data. Otherwise very weird things can happen.
 		fullClearRequired = true;
 
+		openGl = ((GpuDeviceAccessor) RenderSystem.getDevice()).getBackend() instanceof GlDevice;
+		if (!openGl) {
+			depthSourceFb = noTranslucentsDestFb = noHandDestFb = null;
+			return;
+		}
+
+		copyStrategy = DepthCopyStrategy.fastest(currentDepthFormat.isCombinedStencil());
 		this.depthSourceFb = createFramebufferWritingToMain(new int[]{0});
 
 		GpuFormat mojangDepthFormat = depthFormat.toMojang();
@@ -84,7 +92,10 @@ public class RenderTargets {
 	}
 
 	public void destroy() {
+		if (destroyed) return;
 		destroyed = true;
+		generation++;
+		if (depthView != null) depthView.close();
 
 		for (GlFramebuffer owned : ownedFramebuffers) {
 			owned.destroy();
@@ -96,8 +107,10 @@ public class RenderTargets {
 			}
 		}
 
-		noTranslucents.close();
-		noHand.close();
+		if (openGl) {
+			noTranslucents.close();
+			noHand.close();
+		}
 	}
 
 	public int getRenderTargetCount() {
@@ -123,37 +136,40 @@ public class RenderTargets {
 
 		if (targets[index] != null) return targets[index];
 
-		create(index);
+		targets[index] = create(index, cachedWidth, cachedHeight);
 
 		return targets[index];
 	}
 
-	private void create(int index) {
+	private RenderTarget create(int index, int width, int height) {
 		PackRenderTargetDirectives.RenderTargetSettings settings = targetSettingsMap.get(index);
-		Vector2i dimensions = packDirectives.getTextureScaleOverride(index, cachedWidth, cachedHeight);
-		targets[index] = RenderTarget.builder().setDimensions(dimensions.x, dimensions.y)
+		Vector2i dimensions = packDirectives.getTextureScaleOverride(index, width, height);
+		return RenderTarget.builder().setDimensions(dimensions.x, dimensions.y)
 			.setName("colortex" + index)
 			.setInternalFormat(settings.getInternalFormat())
 			.setPixelFormat(settings.getInternalFormat().getPixelFormat()).build();
 	}
 
 	public GpuTexture getDepthTexture() {
+		if (destroyed) throw new IllegalStateException("RenderTargets already destroyed");
 		return currentDepthTexture;
 	}
 
 	public GpuTexture getDepthTextureNoTranslucents() {
-		if (destroyed) {
-			throw new IllegalStateException("Tried to use destroyed RenderTargets");
-		}
-
+		requireGl();
 		return noTranslucents;
 	}
 
 	public GpuTexture getDepthTextureNoHand() {
+		requireGl();
 		return noHand;
 	}
 
 	public boolean resizeIfNeeded(int newDepthBufferVersion, GpuTexture newDepthTextureId, int newWidth, int newHeight, DepthBufferFormat newDepthFormat, PackDirectives packDirectives) {
+		if (destroyed) throw new IllegalStateException("RenderTargets already destroyed");
+		if (!openGl) {
+			return resizeGpu(newDepthBufferVersion, newDepthTextureId, newWidth, newHeight, newDepthFormat);
+		}
 		boolean recreateDepth = false;
 		if (cachedDepthBufferVersion != newDepthBufferVersion) {
 			recreateDepth = true;
@@ -220,7 +236,59 @@ public class RenderTargets {
 		return sizeChanged;
 	}
 
+	long generation() {
+		return generation;
+	}
+
+	// Prepare every replacement before publishing any of them. A failed allocation
+	// leaves the old generation intact. The caller owns both depth textures.
+	private boolean resizeGpu(int version, GpuTexture depth, int width, int height, DepthBufferFormat format) {
+		if (width <= 0 || height <= 0) throw new IllegalArgumentException("Invalid target dimensions");
+		boolean resized = width != cachedWidth || height != cachedHeight;
+		if (!resized && depth == currentDepthTexture && version == cachedDepthBufferVersion
+				&& format == currentDepthFormat) return false;
+
+		RenderTarget[] next = resized ? new RenderTarget[targets.length] : targets;
+		GpuTextureView nextDepth;
+		try {
+			if (resized) {
+				for (int i = 0; i < targets.length; i++) {
+					if (targets[i] != null) next[i] = create(i, width, height);
+				}
+			}
+			nextDepth = depthView == null ? null : RenderSystem.getDevice().createTextureView(depth, 0, 1);
+		} catch (RuntimeException | Error failure) {
+			if (resized) {
+				for (RenderTarget target : next) if (target != null) target.destroy();
+			}
+			throw failure;
+		}
+
+		RenderTarget[] previous = targets;
+		GpuTextureView previousDepth = depthView;
+		generation++;
+		targets = next;
+		depthView = nextDepth;
+		currentDepthTexture = depth;
+		currentDepthFormat = format;
+		cachedDepthBufferVersion = version;
+		cachedWidth = width;
+		cachedHeight = height;
+		if (previousDepth != null) previousDepth.close();
+		if (resized) {
+			fullClearRequired = true;
+			for (RenderTarget target : previous) if (target != null) target.destroy();
+		}
+		return true; // Bindings also change on a depth-only replacement.
+	}
+
+	private void requireGl() {
+		if (destroyed) throw new IllegalStateException("RenderTargets already destroyed");
+		if (!openGl) throw new UnsupportedOperationException("GL framebuffers and depth snapshots require OpenGL");
+	}
+
 	public void copyPreTranslucentDepth() {
+		requireGl();
 		if (translucentDepthDirty) {
 			translucentDepthDirty = false;
 			GlStateManager._bindTexture(noTranslucents.iris$getGlId());
@@ -233,6 +301,7 @@ public class RenderTargets {
 	}
 
 	public void copyPreHandDepth() {
+		requireGl();
 		if (handDepthDirty) {
 			handDepthDirty = false;
 			GlStateManager._bindTexture(noHand.iris$getGlId());
@@ -252,36 +321,24 @@ public class RenderTargets {
 		fullClearRequired = false;
 	}
 
-	/**
-	 * Creates a short-lived RenderPearl framebuffer description for a render pass.
-	 *
-	 * The returned object borrows color views from the render targets and owns
-	 * the depth view it creates. Callers must close it after the render pass ends.
-	 * This method is intended for the non-OpenGL backend path.
-	 */
+	static boolean writesAlt(ImmutableSet<Integer> writesMain, int index) {
+		return !writesMain.contains(index);
+	}
+
+	/** All views are borrowed. Rebuild bindings when the target generation changes. */
 	public GpuFramebuffer createGpuFramebuffer(ImmutableSet<Integer> stageWritesToMain, int[] drawBuffers, boolean withDepth) {
-		List<GpuTextureView> colorAttachments = new ArrayList<>(drawBuffers.length);
-
-		for (int targetIndex : drawBuffers) {
-			if (targetIndex < 0 || targetIndex >= getRenderTargetCount()) {
-				throw new IllegalStateException("Render target with index " + targetIndex + " is not supported, only "
-					+ getRenderTargetCount() + " render targets are supported.");
-			}
-
-			RenderTarget target = getOrCreate(targetIndex);
-			boolean useAlt = !stageWritesToMain.contains(targetIndex);
-			colorAttachments.add(target.getGpuTextureView(useAlt));
+		if (openGl || destroyed) throw new IllegalStateException("GPU targets unavailable");
+		List<GpuTextureView> colors = new ArrayList<>(drawBuffers.length);
+		for (int index : drawBuffers) {
+			if (index < 0 || index >= targets.length) throw new IllegalArgumentException("Invalid target " + index);
+			GpuTextureView view = getOrCreate(index).getGpuTextureView(writesAlt(stageWritesToMain, index));
+			if (colors.contains(view)) throw new IllegalArgumentException("Duplicate attachment " + index);
+			colors.add(view);
 		}
-
-		GpuTextureView depthView = withDepth ? RenderSystem.getDevice().createTextureView(currentDepthTexture) : null;
-		try {
-			return new GpuFramebuffer(colorAttachments, depthView);
-		} catch (RuntimeException exception) {
-			if (depthView != null) {
-				depthView.close();
-			}
-			throw exception;
+		if (withDepth && depthView == null) {
+			depthView = RenderSystem.getDevice().createTextureView(currentDepthTexture, 0, 1);
 		}
+		return new GpuFramebuffer(this, colors, withDepth ? depthView : null);
 	}
 
 	public GlFramebuffer createFramebufferWritingToMain(int[] drawBuffers) {
@@ -315,6 +372,7 @@ public class RenderTargets {
 	}
 
 	private GlFramebuffer createEmptyFramebuffer() {
+		requireGl();
 		GlFramebuffer framebuffer = new GlFramebuffer();
 		ownedFramebuffers.add(framebuffer);
 
@@ -376,6 +434,7 @@ public class RenderTargets {
 	}
 
 	public GlFramebuffer createColorFramebuffer(ImmutableSet<Integer> stageWritesToMain, int[] drawBuffers) {
+		requireGl();
 		if (drawBuffers.length == 0) {
 			throw new IllegalArgumentException("Framebuffer must have at least one color buffer");
 		}
@@ -416,6 +475,7 @@ public class RenderTargets {
 	}
 
 	public void destroyFramebuffer(GlFramebuffer framebuffer) {
+		requireGl();
 		framebuffer.destroy();
 		ownedFramebuffers.remove(framebuffer);
 	}
@@ -429,8 +489,6 @@ public class RenderTargets {
 	}
 
 	public void createIfUnsure(int index) {
-		if (targets[index] == null) {
-			create(index);
-		}
+		getOrCreate(index);
 	}
 }

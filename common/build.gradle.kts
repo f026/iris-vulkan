@@ -201,3 +201,14 @@ tasks {
 tasks.configureEach {
     group = null
 }
+
+val checkRenderTargetRouting by tasks.registering(JavaExec::class) {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("net.irisshaders.iris.targets.RenderTargetRoutingTest")
+}
+tasks.test {
+    // The standalone check has a main method and does not require a JUnit engine.
+    exclude("**/RenderTargetRoutingTest.class")
+    dependsOn(checkRenderTargetRouting)
+}
