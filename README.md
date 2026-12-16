@@ -1,35 +1,61 @@
-# Iris Vulkan
+# Iris Vulkan · M2.8
 
-Experimental [Iris](https://github.com/IrisShaders/Iris) fork for **Minecraft 26.3 on Fabric**. The M2.6.1 prototype runs fullscreen shader pack effects through Minecraft's RenderPearl Vulkan backend. It uses the game's device and command encoder and requires no VulkanMod.
+Experimental [Iris](https://github.com/IrisShaders/Iris) fork for **Minecraft 26.3 on Fabric**. It runs fullscreen shader packs on Minecraft's native RenderPearl Vulkan backend using the game's device, command encoder and scene textures. VulkanMod is not required. This milestone is a prototype. The tag identifies a source snapshot, not a stable release.
 
-**Compatibility is limited.** The Vulkan path processes the rendered scene. It supports a final pass and up to two preceding composite passes. [IrisDepth](docs/vulkan/M2.5.md) previews raw scene depth in a single native final pass. Shader pack world geometry and shadow maps are unsupported. BSL and Complementary are unsupported. A pack appearing in the selector does not establish compatibility.
+## What works
 
-## Build and try the prototype
+- Select a folder or ZIP in game, reload it and inspect the active pack in F3.
+- Run a native final pass or a colour chain with up to two composite passes. [Bloom v2](examples/IrisBloom-v2) uses a half-width, half-height intermediate.
+- Read scene depth and projection in a single native final pass. [IrisCombined](examples/IrisCombined) combines first-person lights, distance and altitude fog, weather, daylight and frame dimensions. [IrisWorld](examples/IrisWorld) displays diagnostic sun and moon markers.
+- Adapt a limited set of [legacy fullscreen GLSL templates](docs/vulkan/M2.4.md). [IrisAmber](examples/IrisAmber) demonstrates this path.
 
-1. Use JDK 25. From the repository root run
+## Hardware observations
+
+The Vulkan prototype has run on both AMD platforms under Linux with RADV. Each capture covers the indicated pack and scene only.
+
+| GPU | Pack and test scope | Resolution | FPS shown in F3 |
+|---|---|---|---:|
+| Radeon Vega 8 (GCN 5), Ryzen 5 3500U | [IrisLite-Bloom-Dusk-M2.8](examples/IrisLite-Bloom-Dusk-M2.8) on M2.8 | 1280×720 | 80 |
+| Radeon 780M (RDNA 3) | IrisMist on the earlier depth implementation | 1920×1080 | 399 |
+
+These are individual readings. The scenes, packs and resolutions differ. The full M2.8 IrisCombined hardware test is still open. See the [measurement protocol](docs/vulkan/PERFORMANCE.md).
+
+[![Vega 8 running IrisLite Bloom and Dusk at 720p](docs/vulkan/screenshots/vega8-iris-lite.png)](docs/vulkan/screenshots/vega8-iris-lite.png)
+
+<details>
+<summary>Radeon 780M · IrisMist depth fog</summary>
+
+![Radeon 780M with IrisMist at 1080p](docs/vulkan/screenshots/780m-iris-mist.png)
+
+</details>
+
+## Build and test
+
+1. Use JDK 25 and the Gradle wrapper from the repository root.
 
    ```sh
-   bash gradlew :common:checkFinalPack :common:checkRenderTargetRouting :fabric:build
+   ./gradlew :common:checkFinalPack :common:checkRenderTargetRouting :fabric:build
    ```
 
-2. Close Minecraft and install the generated `build/libs/iris-fabric-*.jar` in the instance's `mods` directory. Keep only one Iris JAR. Use a matching Sodium build (tested with `0.9.2+mc26.3`). The JAR keeps the upstream development version.
-3. Copy [examples/IrisAmber](examples/IrisAmber) into the instance's `shaderpacks` directory. Check for `shaderpacks/IrisAmber/shaders/final.fsh`. ZIP packs can contain `shaders/` at the root or inside one wrapper directory.
-4. Remove any `-Diris.vulkan.renderTargetTest` and `-Diris.vulkan.finalPack` overrides. Select Vulkan in Minecraft and restart the game.
-5. Enter a world, press **I**, select IrisAmber with the arrows and choose **Apply**. Check **F3** for the active pack. The gold circle separates the original center from the tinted exterior. Use **Off** to compare.
+2. Close Minecraft. Install the generated `build/libs/iris-fabric-*.jar` in the Fabric 26.3 instance's `mods/` directory. Keep one Iris JAR and compatible Sodium (tested with `0.9.2+mc26.3`). The JAR retains the upstream development version.
+3. Copy the entire `examples/IrisLite-Bloom-Dusk-M2.8` folder into `shaderpacks/`. Check for `shaderpacks/IrisLite-Bloom-Dusk-M2.8/shaders/final.fsh`. Alternatively, install a pack ZIP containing `shaders/` at the root or one directory down. Extract any outer distribution archive first.
+4. Remove `-Diris.vulkan.renderTargetTest` and `-Diris.vulkan.finalPack` overrides. Enable Vulkan in Minecraft and restart. In a world, press **I**, select the pack with the arrows and choose **Apply**. Check **F3** for Vulkan and the active pack name. Compare with **Off** from the same camera position.
+5. For depth and lighting, install IrisCombined separately. At night, equip a torch and a soul torch, then put both away. Check that the local light disappears while distant fog remains. Repeat after **F11**, **F3+T** and rejoining the world.
 
-If loading fails, check `logs/latest.log`. The current effect may remain active until reload. The requested selection persists in `config/iris-vulkan-pack.txt`. Select **Off** to clear it.
+The selector lists ZIPs before validating their contents. If loading fails, check `logs/latest.log` for `[Iris Vulkan]`. The previous pack may stay active. The requested name persists in `config/iris-vulkan-pack.txt`. Choose **Off** to clear it.
 
-## Examples and scope
+## Limits and roadmap
 
-- [IrisHandLight](examples/IrisHandLight) previews [first-person held lights](docs/vulkan/M2.6.1.md) for torches, lanterns and their soul variants. Copy the example folder to `shaderpacks`, select it with **I** and equip a light in either hand. With both hands unlit, the pack skips its fullscreen passes.
-- [IrisDepth](examples/IrisDepth) shows scene colour and depth side by side.
-- [IrisDusk](examples/IrisDusk) and [IrisSplit](examples/IrisSplit) exercise a single final pass.
-- [IrisBloom](examples/IrisBloom) and [IrisBloom-v2](examples/IrisBloom-v2) exercise a composite chain with reduced-resolution intermediates.
-- [IrisAmber](examples/IrisAmber) exercises adaptation of a GLSL 120 fullscreen pair. Only specific GLSL 120 and 330 templates are supported.
+M2.8 only accepts depth in a final-only pack. The Vega 8 example includes Bloom and Dusk without held lighting. Screen-space lighting can leak through walls or show seams at depth edges. It does not change game light levels. Geometry programs, shadow maps, BSL, Complementary and general third-party pack compatibility remain unsupported.
 
-Depth sampling requires a single native final pass before the first-person overlay. Hand lighting approximates surface orientation from screen-space depth. Edges may show seams and light may leak through walls. The whole held model is brightened. World light levels and mob spawning are unchanged.
+| Milestone | Planned work |
+|---|---|
+| M2.9 | Resolve resource needs across passes and run the [original IrisLite fixture](tests/fixtures/IrisLite) unchanged with depth and held lighting. |
+| M2.10 | Integrate atmospheric effects into the combined multipass pack. |
+| M2.11 | Stabilize and profile the renderer, run Vulkan and synchronization validation, and verify reproducible Gradle builds. |
+| M3 | Integrate world geometry and Sodium terrain rendering. |
 
-See the [project status](docs/vulkan/PROJECT_STATE.md), [architecture](docs/vulkan/ARCHITECTURE.md), [pass routing](docs/vulkan/M2.3.md), [GLSL restrictions](docs/vulkan/M2.4.md) and [performance test plan](docs/vulkan/PERFORMANCE.md). The prototype has been demonstrated on Radeon 780M with RADV. Performance, full Vulkan validation and OpenGL regressions remain open.
+[Project status](docs/vulkan/PROJECT_STATE.md) · [Architecture](docs/vulkan/ARCHITECTURE.md) · [M2.8 binding reference](docs/vulkan/M2.8.md) · [Pass routing](docs/vulkan/M2.3.md)
 
 ## Credits
 

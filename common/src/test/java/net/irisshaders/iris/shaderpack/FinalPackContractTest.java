@@ -52,6 +52,41 @@ public final class FinalPackContractTest {
 		reject(lightVertex, lightFragment.replace("depthtex0", "depthtex1"));
 		reject(lightVertex, lightFragment.replace("vec4 leftLight", "vec3 leftLight"));
 		reject(lightVertex, lightFragment + "uniform sampler2D another;");
+		Path world = root.resolve("../../IrisWorld/shaders");
+		String worldVs = Files.readString(world.resolve("final.vsh"));
+		String worldFs = Files.readString(world.resolve("final.fsh"));
+		if (!FinalPackContract.checkSources(worldVs, worldFs, false)
+				|| !FinalPackContract.hasWorld(worldFs) || FinalPackContract.hasHandLights(worldFs)
+				|| FinalPackContract.hasWorld(depth + "/*" + worldFs + "*/")) {
+			throw new AssertionError("Incorrect world profile");
+		}
+		reject(vertex, worldFs);
+		reject(worldVs, worldFs.replace("irisMoon", "irisSun"));
+		reject(worldVs, worldFs.replace("mat4", "mat3"));
+		reject(worldVs, worldFs.replace("binding = 2", "binding = 1"));
+		reject(worldVs, worldFs.replace("depthtex0", "depthtex1"));
+		reject(worldVs, worldFs + lightFragment.substring(lightFragment.indexOf("layout(std140"), lightFragment.indexOf("};") + 2));
+		Path combined = root.resolve("../../IrisCombined/shaders");
+		String combinedVs = Files.readString(combined.resolve("final.vsh"));
+		String combinedFs = Files.readString(combined.resolve("final.fsh"));
+		var inputs = FinalPackContract.bindings(combinedVs, combinedFs, false).inputs();
+		if (!inputs.stream().map(input -> input.uniform).toList().equals(java.util.List.of(
+				"depthtex0", "IrisWorld", "Projection", "IrisHandLight", "IrisFrame"))) {
+			throw new AssertionError("Unexpected layout " + inputs);
+		}
+		String frameBlock = "layout(std140, set = 0, binding = 5) uniform IrisFrame { vec4 irisView; };";
+		for (String fs : new String[]{lightFragment, worldFs, depth}) {
+			int slot = fs.equals(depth) ? 2 : 4;
+			if (!FinalPackContract.bindings(fs.equals(depth) ? vertex : lightVertex,
+					fs + frameBlock.replace("binding = 5", "binding = " + slot), false).frame()) {
+				throw new AssertionError("Missing frame at " + slot);
+			}
+		}
+		reject(combinedVs, combinedFs.replace("binding = 4", "binding = 2"));
+		reject(combinedVs, combinedFs.replace("binding = 5", "binding = 4"));
+		reject(combinedVs, combinedFs.replace("binding = 5", "binding = 6"));
+		reject(combinedVs, combinedFs + frameBlock);
+		reject(combinedVs, combinedFs.replace("vec4 irisWeather", "vec3 irisWeather"));
 		Path bloom = root.resolve("../../IrisBloom/shaders");
 		if (!FinalPackContract.checkDirectory(bloom)) throw new AssertionError("Missing half-size override");
 		for (String stage : new String[]{"composite", "composite1", "final"}) {

@@ -76,6 +76,10 @@ final class HandLights implements AutoCloseable {
 		return left.ordinal() * LIGHTS.length + right.ordinal();
 	}
 
+	GpuBufferSlice unlit() {
+		return pairs[index(Light.OFF, Light.OFF)];
+	}
+
 	GpuBufferSlice current() {
 		var state = Minecraft.getInstance().gameRenderer.gameRenderState();
 		var level = state.levelRenderState;

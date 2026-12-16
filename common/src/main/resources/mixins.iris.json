@@ -87,6 +87,8 @@
     "VKOnly_InitKeys",
     "VKOnly_RenderTargetTest",
     "VKOnly_HandLight",
+    "VKOnly_WorldState",
+    "VKOnly_WorldExtraction",
     "VKOnly_RenderTargetReload",
     "VKOnly_RenderTargetShutdown",
     "UndoReverseZOne",
