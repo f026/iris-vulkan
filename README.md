@@ -2,6 +2,12 @@
 
 Experimental [Iris](https://github.com/IrisShaders/Iris) fork for **Minecraft 26.3 on Fabric**. It runs fullscreen shader packs on Minecraft's native RenderPearl Vulkan backend using the game's device, command encoder and scene textures. VulkanMod is not required. This milestone is a prototype. See the [M2.9 test notes](docs/vulkan/M2.9.md).
 
+## Project philosophy
+
+**Maximum visual quality with minimum resource overhead.**
+
+Iris Vulkan aims to make shaders accessible on low-end and integrated GPUs, extending the useful life of existing hardware through efficient native Vulkan rendering rather than relying on hardware upgrades. Performance must not come at the expense of rendering correctness or stability.
+
 ## What works
 
 - Select a folder or ZIP in game, reload it and inspect the active pack in F3.
@@ -12,16 +18,17 @@ Experimental [Iris](https://github.com/IrisShaders/Iris) fork for **Minecraft 26
 
 ## Hardware observations
 
-The Vulkan prototype has run on both AMD platforms under Linux with RADV. Each capture covers the indicated pack and scene only.
+The Vulkan prototype has run on three AMD GPU configurations under Linux with RADV. Each capture covers the indicated pack and scene only.
 
 | GPU | Pack and test scope | Resolution | FPS shown in F3 |
 |---|---|---|---:|
+| Radeon Vega 7, Ryzen 5 7430U | IrisLite on M2.9, external tester, VSync off | 1920×1080 | 140 running / 150 standing (reported) |
 | Radeon Vega 8 (GCN 5), Ryzen 5 3500U | IrisLite on M2.9 | 1280×720 | 95–112 |
 | Radeon Vega 8 | IrisCombined on M2.9 | 1280×720 | 129 |
 | Radeon Vega 8 | [IrisLite-Bloom-Dusk-M2.8](examples/IrisLite-Bloom-Dusk-M2.8) on M2.8 | 1280×720 | 80 |
 | Radeon 780M (RDNA 3) | IrisMist on the earlier depth implementation | 1920×1080 | 399 |
 
-These are individual readings. The scenes, packs and resolutions differ. These captures are not a comparative benchmark. M2.9 testing on the 780M is pending. See the [measurement protocol](docs/vulkan/PERFORMANCE.md).
+These are individual readings and tester-reported observations. The scenes, packs and resolutions differ. These results are not a controlled benchmark. The external Vega 7 tester reported 180 FPS running and 200 FPS standing with shaders Off, versus 140 and 150 FPS with IrisLite (22.2% and 25% lower FPS respectively). M2.9 testing on the 780M is pending. See the [measurement protocol](docs/vulkan/PERFORMANCE.md).
 
 [![Vega 8 running M2.8 IrisLite Bloom and Dusk at 720p](docs/vulkan/screenshots/vega8-iris-lite.png)](docs/vulkan/screenshots/vega8-iris-lite.png)
 
