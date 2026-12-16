@@ -26,9 +26,11 @@ The Vulkan prototype has run on three AMD GPU configurations under Linux with RA
 | Radeon Vega 8 (GCN 5), Ryzen 5 3500U | IrisLite on M2.9 | 1280×720 | 95–112 |
 | Radeon Vega 8 | IrisCombined on M2.9 | 1280×720 | 129 |
 | Radeon Vega 8 | [IrisLite-Bloom-Dusk-M2.8](examples/IrisLite-Bloom-Dusk-M2.8) on M2.8 | 1280×720 | 80 |
+| Radeon 780M (RDNA 3), Ryzen 7 8845HS (H255) | Shaders Off on M2.9 | 1920×1080 | 479 |
+| Radeon 780M (RDNA 3), Ryzen 7 8845HS (H255) | Original IrisLite on M2.9 | 1920×1080 | 321 |
 | Radeon 780M (RDNA 3) | IrisMist on the earlier depth implementation | 1920×1080 | 399 |
 
-These are individual readings and tester-reported observations. The scenes, packs and resolutions differ. These results are not a controlled benchmark. The external Vega 7 tester reported 180 FPS running and 200 FPS standing with shaders Off, versus 140 and 150 FPS with IrisLite (22.2% and 25% lower FPS respectively). M2.9 testing on the 780M is pending. See the [measurement protocol](docs/vulkan/PERFORMANCE.md).
+These are individual readings and tester-reported observations. The scenes, packs and resolutions differ. These results are not a controlled benchmark. The external Vega 7 tester reported 180 FPS running and 200 FPS standing with shaders Off, versus 140 and 150 FPS with IrisLite (22.2% and 25% lower FPS respectively). M2.9 was visually tested on the Radeon 780M on 2026-12-16 (RADV, Vulkan 1.4.363, Mesa 26.3.2-arch3.2, Sodium 0.9.2+mc26.3). At the same player position, F3 showed 479 FPS with shaders Off and 321 FPS with original IrisLite (33.0% lower FPS; reciprocal frame-time estimates 2.09 ms and 3.12 ms, respectively, a difference of 1.03 ms). Camera angles, held items and mob positions differed slightly. F3 P50/P98/P99.5 readings were 509/310/283 FPS Off and 327/261/223 FPS with IrisLite. These snapshots include shader effect costs and do not isolate Vulkan backend overhead or establish the 10% overhead target. See the [measurement protocol](docs/vulkan/PERFORMANCE.md).
 
 [![Vega 8 running M2.8 IrisLite Bloom and Dusk at 720p](docs/vulkan/screenshots/vega8-iris-lite.png)](docs/vulkan/screenshots/vega8-iris-lite.png)
 
