@@ -144,8 +144,8 @@ public class ShaderPack {
 			vertex = adapted.vertex();
 			fragment = adapted.fragment();
 			bindings = FinalPackContract.bindings(vertex, fragment, aux);
-			if (bindings.depth() && (!stages.isEmpty() || !"final".equals(source.getName()))) {
-				throw new IOException("depthtex0 requires a final-only pack");
+			if (bindings.depth() && target == 1) {
+				throw new IOException("depthtex0 requires a full-resolution output");
 			}
 		} catch (IOException failure) {
 			throw new IOException(source.getName() + ": " + failure.getMessage(), failure);

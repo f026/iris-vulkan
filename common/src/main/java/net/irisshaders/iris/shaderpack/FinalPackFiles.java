@@ -20,11 +20,22 @@ public final class FinalPackFiles {
 		return Files.isRegularFile(path) && path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".zip");
 	}
 
+	private static boolean packCandidate(Path path) {
+		if (Files.isDirectory(path)) return Files.isDirectory(path.resolve("shaders"));
+		if (!zip(path)) return false;
+		try {
+			// Use the same root discovery as loading, without reading or compiling GLSL.
+			return read(path.getParent(), path.getFileName().toString(), root -> true);
+		} catch (IOException | RuntimeException invalid) {
+			return false;
+		}
+	}
+
 	public static List<String> list(Path packs) throws IOException {
 		Files.createDirectories(packs);
 		try (var children = Files.list(packs)) {
 			return children.filter(p -> !Files.isSymbolicLink(p))
-				.filter(p -> Files.isDirectory(p.resolve("shaders")) || zip(p))
+				.filter(FinalPackFiles::packCandidate)
 				.map(p -> p.getFileName().toString()).filter(n -> !n.isBlank())
 				.sorted(String.CASE_INSENSITIVE_ORDER).toList();
 		}

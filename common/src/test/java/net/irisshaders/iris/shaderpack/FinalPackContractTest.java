@@ -87,6 +87,7 @@ public final class FinalPackContractTest {
 		reject(combinedVs, combinedFs.replace("binding = 5", "binding = 6"));
 		reject(combinedVs, combinedFs + frameBlock);
 		reject(combinedVs, combinedFs.replace("vec4 irisWeather", "vec3 irisWeather"));
+		checkLite(root.resolve("../../../tests/fixtures/IrisLite/shaders"));
 		Path bloom = root.resolve("../../IrisBloom/shaders");
 		if (!FinalPackContract.checkDirectory(bloom)) throw new AssertionError("Missing half-size override");
 		for (String stage : new String[]{"composite", "composite1", "final"}) {
@@ -207,9 +208,33 @@ public final class FinalPackContractTest {
 		}
 	}
 
+	private static void checkLite(Path root) throws IOException {
+		if (!FinalPackContract.checkDirectory(root)) throw new AssertionError("Expected half-size Bloom");
+		var stages = new java.util.ArrayList<FinalPackContract.Bindings>();
+		for (String name : new String[]{"composite", "composite1", "final"}) {
+			var vertex = Files.readString(root.resolve(name + ".vsh"));
+			var fragment = Files.readString(root.resolve(name + ".fsh"))
+				.replace("#include \"/lib/dusk.glsl\"", Files.readString(root.resolve("lib/dusk.glsl")));
+			boolean aux = name.equals("composite1");
+			var adapted = VulkanPostAdapter.adapt(vertex, fragment, name.equals("composite"), aux);
+			stages.add(FinalPackContract.bindings(adapted.vertex(), adapted.fragment(), aux));
+		}
+		if (stages.getFirst().depth() || !stages.get(1).aux() || !stages.getLast().lights()) {
+			throw new AssertionError("Incorrect per-pass layout");
+		}
+		var expected = new FinalPackContract.Requirements(true, false, true, true, false);
+		if (!expected.equals(FinalPackContract.Requirements.of(stages))) throw new AssertionError("IrisLite chain");
+		if (!FinalPackContract.Requirements.of(java.util.List.of(stages.getLast())).skipUnlit()) {
+			throw new AssertionError("Hand-only bypass");
+		}
+		if (FinalPackContract.Requirements.of(java.util.List.of(FinalPackContract.Bindings.COLOR_ONLY,
+				stages.getLast())).skipUnlit()) throw new AssertionError("Lost colour pass with empty hands");
+	}
+
 	private static void checkArchives(Path root) throws IOException {
 		Path packs = Files.createTempDirectory("iris-packs");
 		Path zip = packs.resolve("test.ZIP");
+		Path broken = Files.writeString(packs.resolve("broken.zip"), "bad zip");
 		try {
 			for (String prefix : new String[]{"", "wrapped/"}) {
 				try (var out = new ZipOutputStream(Files.newOutputStream(zip))) {
@@ -233,6 +258,7 @@ public final class FinalPackContractTest {
 					out.closeEntry();
 				}
 			}
+			if (!FinalPackFiles.list(packs).isEmpty()) throw new AssertionError("Ambiguous archive listed");
 			for (String invalid : new String[]{"test.ZIP", "../test.ZIP", "a/../test.ZIP"}) {
 				try {
 					FinalPackFiles.read(packs, invalid, path -> { throw new AssertionError(invalid); });
@@ -241,8 +267,16 @@ public final class FinalPackContractTest {
 					// Ambiguous or outside the pack directory.
 				}
 			}
+			try (var out = new ZipOutputStream(Files.newOutputStream(zip))) {
+				out.putNextEntry(new ZipEntry("shaderpacks/inner.zip"));
+				out.closeEntry();
+			}
+			if (!FinalPackFiles.list(packs).isEmpty()) throw new AssertionError("Distribution archive listed");
+			Files.writeString(zip, "bad zip");
+			if (!FinalPackFiles.list(packs).isEmpty()) throw new AssertionError("Corrupt archive listed");
 		} finally {
 			Files.deleteIfExists(zip);
+			Files.deleteIfExists(broken);
 			Files.deleteIfExists(packs);
 		}
 	}

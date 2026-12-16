@@ -13,6 +13,7 @@ import net.irisshaders.iris.platform.IrisPlatformHelpers;
 import net.irisshaders.iris.Iris;
 import net.irisshaders.iris.shaderpack.FinalPackFiles;
 import net.irisshaders.iris.shaderpack.FinalPackContract.Bindings;
+import net.irisshaders.iris.shaderpack.FinalPackContract.Requirements;
 import net.irisshaders.iris.shaderpack.ShaderPack;
 import net.minecraft.world.item.ItemStack;
 
@@ -37,7 +38,7 @@ public final class VulkanFinalRenderer {
 
 	private final GpuFormat format;
 	private record Pass(Supplier<String> label, String sampler, CompiledRenderPipeline pipeline, Bindings bindings) {}
-	private record Program(String name, Pass[] passes, boolean frame, boolean half, Bindings first, HandLights lights) {
+	private record Program(String name, Pass[] passes, Requirements needs, boolean half, HandLights lights) {
 		void close() {
 			if (lights != null) lights.close();
 			for (Pass pass : passes) if (pass != null) pass.pipeline().close();
@@ -147,13 +148,12 @@ public final class VulkanFinalRenderer {
 				}
 				active.resize(scene, active.program);
 			}
-			if (active.program.first().depth()) {
+			if (active.program.needs().depth()) {
 				checkDepth(scene, depth);
 				var lights = active.program.lights();
 				var pair = lights == null ? null : lights.current();
 				if (lights != null && pair == null) {
-					var bindings = active.program.first();
-					if (!bindings.world() && !bindings.frame()) return;
+					if (active.program.needs().skipUnlit()) return;
 					pair = lights.unlit();
 				}
 				active.render(scene, depth, pair);
@@ -164,7 +164,7 @@ public final class VulkanFinalRenderer {
 	}
 
 	public static void afterHud(GpuTextureView scene) {
-		if (active == null || active.program.first().depth()) return;
+		if (active == null || active.program.needs().depth()) return;
 		try {
 			active.render(scene, null, null);
 		} catch (RuntimeException failure) {
@@ -198,11 +198,10 @@ public final class VulkanFinalRenderer {
 	private void replace(GpuTextureView scene, GpuTextureView depth, String name) throws IOException {
 		var sources = FinalPackFiles.read(packs(), name, ShaderPack::loadVulkanStages);
 		int count = sources.size();
-		var first = sources.get(0).bindings();
-		if (first.depth()) checkDepth(scene, depth);
-		var next = new Program(name, new Pass[Math.max(2, count)],
-			sources.stream().anyMatch(stage -> stage.bindings().frame()), count == 3 && sources.get(1).bindings().aux(), first,
-			first.lights() ? new HandLights() : null);
+		var needs = Requirements.of(sources.stream().map(ShaderPack.VulkanStage::bindings).toList());
+		if (needs.depth()) checkDepth(scene, depth);
+		var next = new Program(name, new Pass[Math.max(2, count)], needs,
+			count == 3 && sources.get(1).bindings().aux(), needs.lights() ? new HandLights() : null);
 		String stage = "setup";
 		try {
 			for (int i = 0; i < count; i++) {
@@ -251,7 +250,7 @@ public final class VulkanFinalRenderer {
 		if (!resized && next == program) return;
 		GpuTextureView full = resized ? null : result;
 		GpuTextureView first = null;
-		GpuBuffer uniform = next.frame() && !resized ? frame : null;
+		GpuBuffer uniform = next.needs().frame() && !resized ? frame : null;
 		try {
 			if (full == null) full = allocate(w, h);
 			if (next.passes().length == 3) {
@@ -260,7 +259,7 @@ public final class VulkanFinalRenderer {
 				first = intermediate != null && intermediate.getWidth(0) == x && intermediate.getHeight(0) == y
 					? intermediate : allocate(x, y);
 			}
-			if (next.frame() && uniform == null) {
+			if (next.needs().frame() && uniform == null) {
 				var data = ByteBuffer.allocateDirect(16).order(ByteOrder.nativeOrder());
 				data.putFloat(w).putFloat(h).putFloat(1f / w).putFloat(1f / h).flip();
 				uniform = RenderSystem.getDevice().createBuffer(() -> "IrisFrame", GpuBuffer.USAGE_UNIFORM, data);
@@ -285,7 +284,7 @@ public final class VulkanFinalRenderer {
 		var linear = program.half() ? RenderSystem.getSamplerCache().getSampler(AddressMode.CLAMP_TO_EDGE,
 			AddressMode.CLAMP_TO_EDGE, FilterMode.LINEAR, FilterMode.LINEAR, false) : sampler;
 		var passes = program.passes();
-		var world = program.first().world() ? WorldUniforms.upload(encoder) : null;
+		var world = program.needs().world() ? WorldUniforms.upload(encoder) : null;
 		GpuTextureView input = scene;
 		for (int i = 0; i < passes.length; i++) {
 			var step = passes[i];

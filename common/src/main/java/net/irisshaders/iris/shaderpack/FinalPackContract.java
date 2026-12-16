@@ -115,6 +115,21 @@ public final class FinalPackContract {
 		public boolean aux() { return inputs.contains(Input.AUX_TEXTURE); }
 	}
 
+	/** Computed once per chain. Individual passes keep their own ordered bindings. */
+	public record Requirements(boolean depth, boolean world, boolean lights, boolean frame, boolean skipUnlit) {
+		public static Requirements of(List<Bindings> stages) {
+			boolean depth = false, world = false, lights = false, frame = false;
+			for (var stage : stages) {
+				depth |= stage.depth();
+				world |= stage.world();
+				lights |= stage.lights();
+				frame |= stage.frame();
+			}
+			// Only the legacy single-pass hand-light profile can bypass the entire chain.
+			return new Requirements(depth, world, lights, frame, stages.size() == 1 && lights && !world && !frame);
+		}
+	}
+
 	static boolean checkSources(String vertex, String fragment, boolean aux) throws IOException {
 		return bindings(vertex, fragment, aux).depth();
 	}
@@ -128,7 +143,7 @@ public final class FinalPackContract {
 		var inputs = new ArrayList<Input>(5);
 		boolean depth = DEPTH.matcher(remaining).find();
 		if (depth) {
-			if (aux) throw new IOException("depthtex0 requires a final-only pack");
+			if (aux) throw new IOException("depthtex0 conflicts with the colortex1 input layout");
 			inputs.add(Input.DEPTH_TEXTURE);
 			remaining = DEPTH.matcher(remaining).replaceFirst("");
 		}

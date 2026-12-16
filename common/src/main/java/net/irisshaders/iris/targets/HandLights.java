@@ -17,6 +17,8 @@ final class HandLights implements AutoCloseable {
 		OFF(0, 0, 0, 0),
 		TORCH(1.6f, 0.83f, 0.32f, 10),
 		LANTERN(1.9f, 1.16f, 0.57f, 12),
+		COPPER(0.18f, 1.48f, 0.39f, 10),
+		REDSTONE(0.88f, 0.042f, 0.025f, 6),
 		SOUL(0.29f, 1.08f, 1.75f, 9);
 
 		private final float r, g, b, inverseRadiusSquared;
@@ -36,6 +38,8 @@ final class HandLights implements AutoCloseable {
 			if (stack == null || stack.isEmpty()) return OFF;
 			var item = stack.getItem();
 			if (item == Items.TORCH) return TORCH;
+			if (item == Items.COPPER_TORCH) return COPPER;
+			if (item == Items.REDSTONE_TORCH) return REDSTONE;
 			if (item == Items.LANTERN) return LANTERN;
 			if (item == Items.SOUL_TORCH || item == Items.SOUL_LANTERN) return SOUL;
 			return OFF;
