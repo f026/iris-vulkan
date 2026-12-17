@@ -2,6 +2,10 @@
 
 Experimental [Iris](https://github.com/IrisShaders/Iris) fork for **Minecraft 26.3 on Fabric**. It runs fullscreen shader packs on Minecraft's native RenderPearl Vulkan backend using the game's device, command encoder and scene textures. VulkanMod is not required. This milestone is a prototype. See the [M2.9 test notes](docs/vulkan/M2.9.md).
 
+[![A player holding a torch on a ridge above the water at sunset](docs/vulkan/screenshots/m2.10-sunset.png)](docs/vulkan/screenshots/m2.10-sunset.png)
+
+*M2.10 development preview · IrisLite Atmosphere with third-person torchlight. The M2.9 build supports held lights in first person only.*
+
 ## Project philosophy
 
 **Maximum visual quality with minimum resource overhead.**
