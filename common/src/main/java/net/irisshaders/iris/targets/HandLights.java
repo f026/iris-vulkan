@@ -50,6 +50,52 @@ final class HandLights implements AutoCloseable {
 		return Light.of(stack) != Light.OFF;
 	}
 
+	// Optional IrisWorld tail. Old packs keep the original 144-byte block.
+	static final int AVATAR_BYTES = 4 * 16;
+
+	static void writeAvatar(ByteBuffer data) {
+		var state = Minecraft.getInstance().gameRenderer.gameRenderState();
+		var level = state.levelRenderState;
+		var camera = level.cameraRenderState;
+		var player = level.playerRenderState;
+		var avatar = player.avatarRenderState;
+		if (state.optionsRenderState.cameraType.isFirstPerson() || !player.hasPlayer || avatar == null
+				|| avatar.isSpectator || camera.isPanoramicMode || camera.entityRenderState.isSleeping) {
+			clearAvatar(data);
+			return;
+		}
+		// Already sorted by physical arm, including left-handed players.
+		var left = Light.of(avatar.leftHandItemStack);
+		var right = Light.of(avatar.rightHandItemStack);
+		if (left == Light.OFF && right == Light.OFF) {
+			clearAvatar(data);
+			return;
+		}
+		// Yaw zero looks towards +Z. Subtract the camera before narrowing to floats.
+		double yaw = Math.toRadians(avatar.bodyRot);
+		float sin = (float) Math.sin(yaw), cos = (float) Math.cos(yaw);
+		float side = 0.38f * avatar.scale;
+		float x = (float) (avatar.x - camera.pos.x) - sin * side;
+		float y = (float) (avatar.y - camera.pos.y) + 0.62f * avatar.boundingBoxHeight;
+		float z = (float) (avatar.z - camera.pos.z) + cos * side;
+		// Avoid temporary vectors on the render thread.
+		position(data, camera.viewRotationMatrix, x + cos * side, y, z + sin * side, 1);
+		position(data, camera.viewRotationMatrix, x - cos * side, y, z - sin * side, 1);
+		left.write(data);
+		right.write(data);
+	}
+
+	private static void clearAvatar(ByteBuffer data) {
+		for (int i = 0; i < AVATAR_BYTES; i += Long.BYTES) data.putLong(0);
+	}
+
+	static void position(ByteBuffer data, org.joml.Matrix4fc m, float x, float y, float z, float w) {
+		data.putFloat(m.m00() * x + m.m10() * y + m.m20() * z);
+		data.putFloat(m.m01() * x + m.m11() * y + m.m21() * z);
+		data.putFloat(m.m02() * x + m.m12() * y + m.m22() * z);
+		data.putFloat(w);
+	}
+
 	private static final int SIZE = 32;
 	private static final Light[] LIGHTS = Light.values();
 	private final GpuBuffer buffer;

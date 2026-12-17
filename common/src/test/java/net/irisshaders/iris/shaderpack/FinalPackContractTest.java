@@ -87,7 +87,8 @@ public final class FinalPackContractTest {
 		reject(combinedVs, combinedFs.replace("binding = 5", "binding = 6"));
 		reject(combinedVs, combinedFs + frameBlock);
 		reject(combinedVs, combinedFs.replace("vec4 irisWeather", "vec3 irisWeather"));
-		checkLite(root.resolve("../../../tests/fixtures/IrisLite/shaders"));
+		checkLite(root.resolve("../../../tests/fixtures/IrisLite/shaders"), false);
+		checkLite(root.resolve("../../IrisLite-Atmosphere/shaders"), true);
 		Path bloom = root.resolve("../../IrisBloom/shaders");
 		if (!FinalPackContract.checkDirectory(bloom)) throw new AssertionError("Missing half-size override");
 		for (String stage : new String[]{"composite", "composite1", "final"}) {
@@ -208,7 +209,7 @@ public final class FinalPackContractTest {
 		}
 	}
 
-	private static void checkLite(Path root) throws IOException {
+	private static void checkLite(Path root, boolean world) throws IOException {
 		if (!FinalPackContract.checkDirectory(root)) throw new AssertionError("Expected half-size Bloom");
 		var stages = new java.util.ArrayList<FinalPackContract.Bindings>();
 		for (String name : new String[]{"composite", "composite1", "final"}) {
@@ -219,12 +220,23 @@ public final class FinalPackContractTest {
 			var adapted = VulkanPostAdapter.adapt(vertex, fragment, name.equals("composite"), aux);
 			stages.add(FinalPackContract.bindings(adapted.vertex(), adapted.fragment(), aux));
 		}
-		if (stages.getFirst().depth() || !stages.get(1).aux() || !stages.getLast().lights()) {
+		if (stages.getLast().fireLights() != world) throw new AssertionError("Fire layout");
+		if (world) {
+			String vs = Files.readString(root.resolve("final.vsh"));
+			String fs = Files.readString(root.resolve("final.fsh"));
+			reject(vs, fs.replace("irisFire[3]", "irisFire[4]"));
+			var legacy = FinalPackContract.bindings(vs, fs.replace("vec4 irisFire[3];", ""), false);
+			if (!legacy.avatarLights() || legacy.fireLights()) throw new AssertionError("Legacy F5 layout");
+		}
+		if (stages.getLast().avatarLights() != world) throw new AssertionError("Avatar layout");
+		if (world) reject(Files.readString(root.resolve("final.vsh")),
+			Files.readString(root.resolve("final.fsh")).replace("irisRightEmission", "invalidField"));
+		if (stages.getFirst().depth() || !stages.get(1).aux() || stages.getLast().world() != world || !stages.getLast().lights()) {
 			throw new AssertionError("Incorrect per-pass layout");
 		}
-		var expected = new FinalPackContract.Requirements(true, false, true, true, false);
+		var expected = new FinalPackContract.Requirements(true, world, true, true, false);
 		if (!expected.equals(FinalPackContract.Requirements.of(stages))) throw new AssertionError("IrisLite chain");
-		if (!FinalPackContract.Requirements.of(java.util.List.of(stages.getLast())).skipUnlit()) {
+		if (FinalPackContract.Requirements.of(java.util.List.of(stages.getLast())).skipUnlit() == world) {
 			throw new AssertionError("Hand-only bypass");
 		}
 		if (FinalPackContract.Requirements.of(java.util.List.of(FinalPackContract.Bindings.COLOR_ONLY,

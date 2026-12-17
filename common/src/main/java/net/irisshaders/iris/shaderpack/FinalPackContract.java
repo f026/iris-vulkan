@@ -23,7 +23,10 @@ public final class FinalPackContract {
 	private static final Pattern WORLD = Pattern.compile(
 		"layout\\s*\\(\\s*std140\\s*,\\s*set\\s*=\\s*0\\s*,\\s*binding\\s*=\\s*2\\s*\\)\\s*uniform\\s+IrisWorld\\s*\\{"
 			+ "\\s*mat4\\s+irisViewRotation\\s*;\\s*vec4\\s+irisCameraTime\\s*;\\s*vec4\\s+irisCameraLowTick\\s*;"
-			+ "\\s*vec4\\s+irisSun\\s*;\\s*vec4\\s+irisMoon\\s*;\\s*vec4\\s+irisWeather\\s*;\\s*\\}\\s*;");
+			+ "\\s*vec4\\s+irisSun\\s*;\\s*vec4\\s+irisMoon\\s*;\\s*vec4\\s+irisWeather\\s*;"
+			+ "(?:\\s*vec4\\s+(irisLeftPosition)\\s*;\\s*vec4\\s+irisRightPosition\\s*;"
+			+ "\\s*vec4\\s+irisLeftEmission\\s*;\\s*vec4\\s+irisRightEmission\\s*;"
+			+ "(?:\\s*vec4\\s+(irisFire)\\s*\\[\\s*3\\s*\\]\\s*;)?)?\\s*\\}\\s*;");
 	private static final Pattern PROJECTION = Pattern.compile(
 		"layout\\s*\\(\\s*std140\\s*,\\s*set\\s*=\\s*0\\s*,\\s*binding\\s*=\\s*3\\s*\\)\\s*uniform\\s+Projection\\s*\\{\\s*mat4\\s+ProjMat\\s*;\\s*\\}\\s*;");
 	private static final Pattern FRAME = Pattern.compile(
@@ -101,7 +104,8 @@ public final class FinalPackContract {
 		}
 	}
 
-	public record Bindings(List<Input> inputs) {
+	public record Bindings(List<Input> inputs, boolean avatarLights, boolean fireLights) {
+		public Bindings(List<Input> inputs) { this(inputs, false, false); }
 		public static final Bindings COLOR_ONLY = new Bindings(List.of());
 
 		public Bindings {
@@ -147,7 +151,9 @@ public final class FinalPackContract {
 			inputs.add(Input.DEPTH_TEXTURE);
 			remaining = DEPTH.matcher(remaining).replaceFirst("");
 		}
-		boolean world = WORLD.matcher(remaining).find();
+		var worldBlock = WORLD.matcher(remaining);
+		boolean world = worldBlock.find();
+		boolean avatarLights = world && worldBlock.group(1) != null;
 		var hand = LIGHTS.matcher(remaining);
 		boolean lights = hand.find();
 		if (world || lights) {
@@ -183,7 +189,7 @@ public final class FinalPackContract {
 		if (!output.find() || Pattern.compile("\\bout\\b").matcher(output.replaceFirst("")).find()) {
 			throw new IOException("Fragment stage requires one vec4 output at location 0");
 		}
-		return new Bindings(inputs);
+		return new Bindings(inputs, avatarLights, avatarLights && worldBlock.group(2) != null);
 	}
 
 	private static void checkSlot(List<Input> inputs, Input input, String declared) throws IOException {

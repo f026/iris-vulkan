@@ -1,10 +1,10 @@
-# Iris Vulkan · M2.9
+# Iris Vulkan · M2.10
 
-Experimental [Iris](https://github.com/IrisShaders/Iris) fork for **Minecraft 26.3 on Fabric**. It runs fullscreen shader packs on Minecraft's native RenderPearl Vulkan backend using the game's device, command encoder and scene textures. VulkanMod is not required. This milestone is a prototype. See the [M2.9 test notes](docs/vulkan/M2.9.md).
+Experimental [Iris](https://github.com/IrisShaders/Iris) fork for **Minecraft 26.3 on Fabric**. It runs fullscreen shader packs on Minecraft's native RenderPearl Vulkan backend using the game's device, command encoder and scene textures. VulkanMod is not required. This milestone is a prototype. See the [M2.10 test notes in Russian](docs/vulkan/M2.10.md).
 
 [![A player holding a torch on a ridge above the water at sunset](docs/vulkan/screenshots/m2.10-sunset.png)](docs/vulkan/screenshots/m2.10-sunset.png)
 
-*M2.10 development preview · IrisLite Atmosphere with third-person torchlight. The M2.9 build supports held lights in first person only.*
+*M2.10 prototype · IrisLite Atmosphere with third-person torchlight. The M2.9 build supports held lights in first person only.*
 
 ## Project philosophy
 
@@ -13,6 +13,9 @@ Experimental [Iris](https://github.com/IrisShaders/Iris) fork for **Minecraft 26
 Iris Vulkan aims to make shaders accessible on low-end and integrated GPUs, extending the useful life of existing hardware through efficient native Vulkan rendering rather than relying on hardware upgrades. Performance must not come at the expense of rendering correctness or stability.
 
 ## What works
+
+- [IrisLite Atmosphere](examples/IrisLite-Atmosphere) includes the Fire variant in this snapshot. It combines Bloom, Dusk, weather-dependent haze and held lights in first and third person. The experimental fire profile adds flicker and local lighting for the burning player and up to two nearby burning mobs. Mob selection depends on the visible render list.
+- [TorchFlames](resourcepacks/IrisLite-TorchFlames) is an optional resource pack. It adds animated flames or sparks to held torches independently of the shader.
 
 - Select a folder or ZIP in game, reload it and inspect the active pack in F3.
 - Run a native final pass or a colour chain with up to two composite passes. [Bloom v2](examples/IrisBloom-v2) uses a half-width, half-height intermediate.
@@ -26,6 +29,8 @@ The Vulkan prototype has run on three AMD GPU configurations under Linux with RA
 
 | GPU | Pack and test scope | Resolution | FPS shown in F3 |
 |---|---|---|---:|
+| Radeon 780M | M2.10 Atmosphere before F5 | 1908×1044 / 1920×1080 | 385 / 341 and 312 |
+| Radeon Vega 8 | M2.10 Atmosphere F5 at sunset | 1280×720 | 37 |
 | Radeon Vega 7, Ryzen 5 7430U | IrisLite on M2.9, external tester, VSync off | 1920×1080 | 140 running / 150 standing (reported) |
 | Radeon Vega 8 (GCN 5), Ryzen 5 3500U | IrisLite on M2.9 | 1280×720 | 95–112 |
 | Radeon Vega 8 | IrisCombined on M2.9 | 1280×720 | 129 |
@@ -54,9 +59,9 @@ These are individual readings and tester-reported observations. The scenes, pack
    ```
 
 2. Close Minecraft. Install the generated `build/libs/iris-fabric-*.jar` in the Fabric 26.3 instance's `mods/` directory. Keep one Iris JAR and compatible Sodium (tested with `0.9.2+mc26.3`). The JAR retains the upstream development version.
-3. Copy the entire `tests/fixtures/IrisLite` folder into `shaderpacks/`. Check for `shaderpacks/IrisLite/shaders/final.fsh`. Alternatively, install a pack ZIP containing `shaders/` at the root or one directory down. Extract any outer distribution archive first.
+3. Copy `examples/IrisLite-Atmosphere` into `shaderpacks/`. For animated torches, also copy `resourcepacks/IrisLite-TorchFlames` into the instance’s `resourcepacks/` and enable it in Resource Packs. Keep `tests/fixtures/IrisLite` as a separate regression pack. Alternatively, install a pack ZIP containing `shaders/` at the root or one directory down. Extract any outer distribution archive first.
 4. Remove `-Diris.vulkan.renderTargetTest` and `-Diris.vulkan.finalPack` overrides. Enable Vulkan in Minecraft and restart. In a world, press **I**, select the pack with the arrows and choose **Apply**. Check **F3** for Vulkan and the active pack name. Compare with **Off** from the same camera position.
-5. In IrisLite, swap copper and redstone torches between hands. Check that Bloom and Dusk persist with empty hands. Install IrisCombined separately to test fog. At night, equip a torch and a soul torch, then put both away. Check that the local light disappears while distant fog remains. Repeat after **F11**, **F3+T** and rejoining the world.
+5. In IrisLite-Atmosphere, check both F5 views and return to first person. In the original IrisLite, swap copper and redstone torches between hands. Check that Bloom and Dusk persist with empty hands. Install IrisCombined separately to test fog. At night, equip a torch and a soul torch, then put both away. Check that the local light disappears while distant fog remains. Repeat after **F11**, **F3+T** and rejoining the world.
 
 The selector checks ZIP layout. Shader validation takes place on load. If loading fails, check `logs/latest.log` for `[Iris Vulkan]`. The previous pack may stay active. The requested name persists in `config/iris-vulkan-pack.txt`. Choose **Off** to clear it.
 
@@ -66,7 +71,6 @@ Depth is unavailable in passes writing a reduced target or sampling colortex1. I
 
 | Milestone | Planned work |
 |---|---|
-| M2.10 | Integrate atmospheric effects into the combined multipass pack. |
 | M2.11 | Stabilize and profile the renderer, run Vulkan and synchronization validation, and verify reproducible Gradle builds. |
 | M3 | Integrate world geometry and Sodium terrain rendering. |
 

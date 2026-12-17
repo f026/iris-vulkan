@@ -38,7 +38,7 @@ public final class VulkanFinalRenderer {
 
 	private final GpuFormat format;
 	private record Pass(Supplier<String> label, String sampler, CompiledRenderPipeline pipeline, Bindings bindings) {}
-	private record Program(String name, Pass[] passes, Requirements needs, boolean half, HandLights lights) {
+	private record Program(String name, Pass[] passes, Requirements needs, boolean avatarLights, boolean fireLights, boolean half, HandLights lights) {
 		void close() {
 			if (lights != null) lights.close();
 			for (Pass pass : passes) if (pass != null) pass.pipeline().close();
@@ -198,9 +198,11 @@ public final class VulkanFinalRenderer {
 	private void replace(GpuTextureView scene, GpuTextureView depth, String name) throws IOException {
 		var sources = FinalPackFiles.read(packs(), name, ShaderPack::loadVulkanStages);
 		int count = sources.size();
-		var needs = Requirements.of(sources.stream().map(ShaderPack.VulkanStage::bindings).toList());
+		var layouts = sources.stream().map(ShaderPack.VulkanStage::bindings).toList();
+		var needs = Requirements.of(layouts);
 		if (needs.depth()) checkDepth(scene, depth);
 		var next = new Program(name, new Pass[Math.max(2, count)], needs,
+			layouts.stream().anyMatch(Bindings::avatarLights), layouts.stream().anyMatch(Bindings::fireLights),
 			count == 3 && sources.get(1).bindings().aux(), needs.lights() ? new HandLights() : null);
 		String stage = "setup";
 		try {
@@ -284,7 +286,7 @@ public final class VulkanFinalRenderer {
 		var linear = program.half() ? RenderSystem.getSamplerCache().getSampler(AddressMode.CLAMP_TO_EDGE,
 			AddressMode.CLAMP_TO_EDGE, FilterMode.LINEAR, FilterMode.LINEAR, false) : sampler;
 		var passes = program.passes();
-		var world = program.needs().world() ? WorldUniforms.upload(encoder) : null;
+		var world = program.needs().world() ? WorldUniforms.upload(encoder, program.avatarLights(), program.fireLights()) : null;
 		GpuTextureView input = scene;
 		for (int i = 0; i < passes.length; i++) {
 			var step = passes[i];
